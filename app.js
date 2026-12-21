@@ -24,6 +24,7 @@
   const VALID_SORTS = ["companies", "freq", "id", "title", "diff", "acc", "rating"];
   const VALID_VIEWS = ["table", "cards", "patterns", "topics", "companies"];
   const VALID_PAGE_SIZES = [25, 50, 100, 200];
+  const BRAND_EMOJIS = ["🥴", "🤧", "😮‍💨", "😬", "🥸", "😶‍🌫️", "🤔", "🫨", "🥱", "😵‍💫", "🙄"];
 
   // ── Curated Interview Pattern Rules (Exact + Heuristic) ───────
   const hasAnyTag = (t, arr) => arr.some((x) => t.has(x));
@@ -485,6 +486,7 @@
   const $ = (id) => document.getElementById(id);
   const el = {
     datasetMeta: $("datasetMeta"),
+    brandLogo: $("brandLogo"),
     accessSegment: $("accessSegment"),
     segCountAll: $("segCountAll"),
     segCountPaid: $("segCountPaid"),
@@ -2507,6 +2509,9 @@
 
   // ── Init ──────────────────────────────────────────────────────
   function init() {
+    if (el.brandLogo) {
+      el.brandLogo.textContent = BRAND_EMOJIS[Math.floor(Math.random() * BRAND_EMOJIS.length)];
+    }
     const hasHash = Boolean(window.location.hash.replace(/^#/, ""));
     if (userState.prefs) {
       if (hasHash) {
