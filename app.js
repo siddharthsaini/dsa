@@ -1,0 +1,2089 @@
+/* Company-wise Problems — Client-side interactive interface */
+(function () {
+  "use strict";
+
+  const DATA = window.LC_DATA;
+  if (!DATA || !Array.isArray(DATA.problems)) {
+    document.body.innerHTML =
+      '<div style="padding:40px;font-family:sans-serif;color:#eee;background:#111">Failed to load <code>data.js</code>. Make sure <code>data.js</code> sits beside <code>index.html</code>.</div>';
+    return;
+  }
+
+  const STORAGE_KEY = "company_wise_problems_state_v2";
+  const WIN_INDEX = { all: 0, "30d": 1, "3m": 2, "6m": 3, gt6m: 4 };
+  const WIN_LABELS = {
+    all: "All Time",
+    "30d": "30 Days",
+    "3m": "3 Months",
+    "6m": "6 Months",
+    gt6m: "> 6 Months",
+  };
+  const DIFF_LABELS = ["Easy", "Medium", "Hard"];
+  const DIFF_CLASSES = ["easy", "medium", "hard"];
+  const VALID_SORTS = ["companies", "freq", "id", "title", "diff", "acc", "rating"];
+  const VALID_VIEWS = ["table", "cards", "topics", "companies"];
+  const VALID_PAGE_SIZES = [25, 50, 100, 200];
+
+  // ── Preprocess Problems for Fast Filtering ────────────────────
+  const CATEGORIES = DATA.categories;
+  const CAT_TO_IDX = new Map(CATEGORIES.map((name, i) => [name, i]));
+  const TOPICS = DATA.topics;
+  const TOPIC_TO_IDX = new Map(TOPICS.map((name, i) => [name, i]));
+  const COMPANIES = DATA.companies; // [name, uniqueTotal, all, 30d, 3m, 6m, gt6m, paidUnique]
+  const COMPANY_NAMES = COMPANIES.map((c) => c[0]);
+  const COMP_TO_IDX = new Map(COMPANY_NAMES.map((name, i) => [name, i]));
+  const SOL_BASE = DATA.meta.doocsSolBase || "https://github.com/doocs/leetcode/blob/main";
+
+  const PROBLEMS = DATA.problems.map((raw, idx) => {
+    const id = raw[0];
+    const slug = raw[1];
+    const title = raw[2];
+    const diff = raw[3];
+    const acc = raw[4];
+    const paid = raw[5] === 1;
+    const catIdx = raw[6];
+    const tagIndices = raw[7];
+    const compEntries = raw[8]; // [[cIdx, all, 30d, 3m, 6m, gt6m], ...]
+    const rating = raw[9] || 0;
+    const contest = raw[10] || "";
+    const sol = raw[11] || "";
+
+    const compMap = new Map();
+    const peak = [0, 0, 0, 0, 0];
+    const compLowerParts = [];
+    for (let i = 0; i < compEntries.length; i++) {
+      const e = compEntries[i];
+      const ci = e[0];
+      const vals = [e[1] || 0, e[2] || 0, e[3] || 0, e[4] || 0, e[5] || 0];
+      compMap.set(ci, vals);
+      compLowerParts.push(COMPANY_NAMES[ci]);
+      for (let w = 0; w < 5; w++) {
+        if (vals[w] > peak[w]) peak[w] = vals[w];
+      }
+    }
+
+    const tagNames = tagIndices.map((ti) => TOPICS[ti]);
+    const searchText = [
+      String(id || ""),
+      "#" + String(id || ""),
+      title,
+      slug,
+      CATEGORIES[catIdx] || "",
+      contest,
+      tagNames.join(" "),
+      compLowerParts.join(" "),
+    ]
+      .join(" ")
+      .toLowerCase();
+
+    return {
+      idx,
+      id,
+      slug,
+      title,
+      diff,
+      acc,
+      paid,
+      catIdx,
+      catName: CATEGORIES[catIdx] || "Algorithms",
+      tags: tagIndices,
+      tagSet: new Set(tagIndices),
+      tagNames,
+      companies: compEntries, // sorted by all-time freq desc
+      compMap,
+      compCount: compEntries.length,
+      peak,
+      rating,
+      contest,
+      sol,
+      url: `https://leetcode.com/problems/${slug}/`,
+      searchText,
+    };
+  });
+
+  const PROBLEMS_BY_SLUG = new Map(PROBLEMS.map((p) => [p.slug, p]));
+
+  // Precompute global topic baseline stats for directory
+  const TOPIC_BASE = TOPICS.map((name, ti) => ({
+    ti,
+    name,
+    total: 0,
+    paid: 0,
+    diffs: [0, 0, 0],
+    ratingSum: 0,
+    ratingCnt: 0,
+    slugs: [],
+  }));
+  const COMP_SLUGS = COMPANIES.map(() => []);
+  PROBLEMS.forEach((p) => {
+    p.tags.forEach((ti) => {
+      const t = TOPIC_BASE[ti];
+      t.total++;
+      if (p.paid) t.paid++;
+      t.diffs[p.diff]++;
+      if (p.rating > 0) {
+        t.ratingSum += p.rating;
+        t.ratingCnt++;
+      }
+      t.slugs.push(p.slug);
+    });
+    p.companies.forEach((e) => {
+      COMP_SLUGS[e[0]].push(p.slug);
+    });
+  });
+
+  // ── Filter & UI State ─────────────────────────────────────────
+  const state = {
+    access: "all", // all | paid | free
+    status: "all", // all | todo | attempted | solved | bookmarked
+    diffs: new Set(),
+    cats: new Set(),
+    win: "all", // all | 30d | 3m | 6m | gt6m
+    search: "",
+    compInclude: new Set(),
+    compMode: "any", // any | all
+    topicInclude: new Set(),
+    topicExclude: new Set(),
+    topicMode: "any", // any | all
+    freqMin: null,
+    freqMax: null,
+    accMin: null,
+    accMax: null,
+    minCompanies: null,
+    ratingMin: null,
+    ratingMax: null,
+    ratedOnly: false,
+    hideTags: false,
+    sortBy: "companies",
+    sortDir: "desc",
+    view: "table", // table | cards | topics | companies
+    page: 1,
+    pageSize: 50,
+    theme: "dark",
+    compSearch: "",
+    topicSearch: "",
+    dirTopicSearch: "",
+    dirTopicSort: "total:desc",
+    dirCompSearch: "",
+    dirCompSort: "total:desc",
+    drawerSlug: null,
+    drawerCompSort: "win",
+  };
+
+  // ── Persistent User State (selections, notes & sticky filters) ─
+  function buildPrefsSnapshot() {
+    return {
+      access: state.access,
+      statusFilter: state.status,
+      diffs: [...state.diffs],
+      catNames: [...state.cats].map((ci) => CATEGORIES[ci]).filter(Boolean),
+      win: state.win,
+      search: state.search,
+      compNames: [...state.compInclude].map((ci) => COMPANY_NAMES[ci]).filter(Boolean),
+      compMode: state.compMode,
+      topicNames: [...state.topicInclude].map((ti) => TOPICS[ti]).filter(Boolean),
+      xTopicNames: [...state.topicExclude].map((ti) => TOPICS[ti]).filter(Boolean),
+      topicMode: state.topicMode,
+      freqMin: state.freqMin,
+      freqMax: state.freqMax,
+      accMin: state.accMin,
+      accMax: state.accMax,
+      minCompanies: state.minCompanies,
+      ratingMin: state.ratingMin,
+      ratingMax: state.ratingMax,
+      ratedOnly: state.ratedOnly,
+      hideTags: state.hideTags,
+      sortBy: state.sortBy,
+      sortDir: state.sortDir,
+      view: state.view,
+      pageSize: state.pageSize,
+      theme: state.theme,
+      dirTopicSort: state.dirTopicSort,
+      dirCompSort: state.dirCompSort,
+    };
+  }
+
+  function sanitizeNullableNum(val) {
+    if (val === null || val === undefined || val === "") return null;
+    const n = Number(val);
+    return Number.isFinite(n) ? n : null;
+  }
+
+  function applyPrefsObject(prefs) {
+    if (!prefs || typeof prefs !== "object") return;
+    if (["all", "paid", "free"].includes(prefs.access)) state.access = prefs.access;
+    if (["all", "todo", "attempted", "solved", "bookmarked"].includes(prefs.statusFilter)) {
+      state.status = prefs.statusFilter;
+    }
+    if (Array.isArray(prefs.diffs)) {
+      state.diffs = new Set(prefs.diffs.map(Number).filter((d) => d >= 0 && d <= 2));
+    }
+    if (Array.isArray(prefs.catNames)) {
+      state.cats = new Set(prefs.catNames.map((n) => CAT_TO_IDX.get(n)).filter((x) => x !== undefined));
+    }
+    if (WIN_INDEX[prefs.win] !== undefined) state.win = prefs.win;
+    if (typeof prefs.search === "string") state.search = prefs.search;
+    if (Array.isArray(prefs.compNames)) {
+      state.compInclude = new Set(prefs.compNames.map((n) => COMP_TO_IDX.get(n)).filter((x) => x !== undefined));
+    }
+    if (prefs.compMode === "any" || prefs.compMode === "all") state.compMode = prefs.compMode;
+    if (Array.isArray(prefs.topicNames)) {
+      state.topicInclude = new Set(prefs.topicNames.map((n) => TOPIC_TO_IDX.get(n)).filter((x) => x !== undefined));
+    }
+    if (Array.isArray(prefs.xTopicNames)) {
+      state.topicExclude = new Set(prefs.xTopicNames.map((n) => TOPIC_TO_IDX.get(n)).filter((x) => x !== undefined));
+    }
+    if (prefs.topicMode === "any" || prefs.topicMode === "all") state.topicMode = prefs.topicMode;
+    state.freqMin = sanitizeNullableNum(prefs.freqMin);
+    state.freqMax = sanitizeNullableNum(prefs.freqMax);
+    state.accMin = sanitizeNullableNum(prefs.accMin);
+    state.accMax = sanitizeNullableNum(prefs.accMax);
+    state.minCompanies = sanitizeNullableNum(prefs.minCompanies);
+    state.ratingMin = sanitizeNullableNum(prefs.ratingMin);
+    state.ratingMax = sanitizeNullableNum(prefs.ratingMax);
+    if (typeof prefs.ratedOnly === "boolean") state.ratedOnly = prefs.ratedOnly;
+    if (typeof prefs.hideTags === "boolean") state.hideTags = prefs.hideTags;
+    if (VALID_SORTS.includes(prefs.sortBy)) state.sortBy = prefs.sortBy;
+    if (prefs.sortDir === "asc" || prefs.sortDir === "desc") state.sortDir = prefs.sortDir;
+    if (VALID_VIEWS.includes(prefs.view)) state.view = prefs.view;
+    if (VALID_PAGE_SIZES.includes(Number(prefs.pageSize))) state.pageSize = Number(prefs.pageSize);
+    if (prefs.theme === "dark" || prefs.theme === "light") state.theme = prefs.theme;
+    if (typeof prefs.dirTopicSort === "string" && prefs.dirTopicSort.includes(":")) {
+      state.dirTopicSort = prefs.dirTopicSort;
+    }
+    if (typeof prefs.dirCompSort === "string" && prefs.dirCompSort.includes(":")) {
+      state.dirCompSort = prefs.dirCompSort;
+    }
+  }
+
+  function loadUserState() {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}");
+      return {
+        status: parsed.status && typeof parsed.status === "object" ? parsed.status : {},
+        bookmarks: parsed.bookmarks && typeof parsed.bookmarks === "object" ? parsed.bookmarks : {},
+        notes: parsed.notes && typeof parsed.notes === "object" ? parsed.notes : {},
+        prefs: parsed.prefs && typeof parsed.prefs === "object" ? parsed.prefs : null,
+      };
+    } catch {
+      return { status: {}, bookmarks: {}, notes: {}, prefs: null };
+    }
+  }
+  const userState = loadUserState();
+
+  function saveUserState() {
+    userState.prefs = buildPrefsSnapshot();
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(userState));
+    } catch {
+      showToast("Could not save to browser storage");
+    }
+  }
+  function getStatus(slug) {
+    return userState.status[slug] || "todo";
+  }
+  function setStatus(slug, next) {
+    if (next === "todo") delete userState.status[slug];
+    else userState.status[slug] = next;
+    saveUserState();
+  }
+  function isBookmarked(slug) {
+    return Boolean(userState.bookmarks[slug]);
+  }
+  function toggleBookmark(slug) {
+    if (userState.bookmarks[slug]) delete userState.bookmarks[slug];
+    else userState.bookmarks[slug] = 1;
+    saveUserState();
+  }
+  function getNote(slug) {
+    return userState.notes[slug] || "";
+  }
+  function setNote(slug, text) {
+    const trimmed = text.trim();
+    if (!trimmed) delete userState.notes[slug];
+    else userState.notes[slug] = text;
+    saveUserState();
+  }
+
+  let filteredProblems = [];
+  let cachedCompCounts = new Array(COMPANIES.length).fill(0);
+  let cachedTopicCounts = new Array(TOPICS.length).fill(0);
+  let initialized = false;
+
+  // ── DOM Refs ──────────────────────────────────────────────────
+  const $ = (id) => document.getElementById(id);
+  const el = {
+    datasetMeta: $("datasetMeta"),
+    accessSegment: $("accessSegment"),
+    segCountAll: $("segCountAll"),
+    segCountPaid: $("segCountPaid"),
+    segCountFree: $("segCountFree"),
+    headerProgressFill: $("headerProgressFill"),
+    headerProgressText: $("headerProgressText"),
+    randomBtn: $("randomBtn"),
+    exportCsvBtn: $("exportCsvBtn"),
+    backupMenuBtn: $("backupMenuBtn"),
+    backupMenu: $("backupMenu"),
+    exportProgressBtn: $("exportProgressBtn"),
+    importProgressBtn: $("importProgressBtn"),
+    resetFiltersMenuBtn: $("resetFiltersMenuBtn"),
+    resetProgressBtn: $("resetProgressBtn"),
+    importFileInput: $("importFileInput"),
+    themeToggle: $("themeToggle"),
+    themeIconSun: $("themeIconSun"),
+    themeIconMoon: $("themeIconMoon"),
+    mobileFilterBtn: $("mobileFilterBtn"),
+    closeSidebarBtn: $("closeSidebarBtn"),
+    sidebar: $("sidebar"),
+    sidebarBackdrop: $("sidebarBackdrop"),
+    clearFiltersBtn: $("clearFiltersBtn"),
+    searchInput: $("searchInput"),
+    statusFilter: $("statusFilter"),
+    diffFilter: $("diffFilter"),
+    windowFilter: $("windowFilter"),
+    categoryFilter: $("categoryFilter"),
+    companyModeSwitch: $("companyModeSwitch"),
+    companySelCount: $("companySelCount"),
+    companySearch: $("companySearch"),
+    companyList: $("companyList"),
+    topicModeSwitch: $("topicModeSwitch"),
+    topicSelCount: $("topicSelCount"),
+    topicSearch: $("topicSearch"),
+    topicList: $("topicList"),
+    freqMin: $("freqMin"),
+    freqMax: $("freqMax"),
+    accMin: $("accMin"),
+    accMax: $("accMax"),
+    minCompanies: $("minCompanies"),
+    ratingMin: $("ratingMin"),
+    ratingMax: $("ratingMax"),
+    ratedOnlyCheck: $("ratedOnlyCheck"),
+    kpiTotal: $("kpiTotal"),
+    kpiTotalSub: $("kpiTotalSub"),
+    kpiDiffBar: $("kpiDiffBar"),
+    kpiEasy: $("kpiEasy"),
+    kpiMed: $("kpiMed"),
+    kpiHard: $("kpiHard"),
+    kpiPaidCard: $("kpiPaidCard"),
+    kpiPaid: $("kpiPaid"),
+    kpiPaidSub: $("kpiPaidSub"),
+    kpiSolved: $("kpiSolved"),
+    kpiSolvedSub: $("kpiSolvedSub"),
+    activePills: $("activePills"),
+    viewTabs: $("viewTabs"),
+    problemToolbarControls: $("problemToolbarControls"),
+    hideTagsToggle: $("hideTagsToggle"),
+    sortSelect: $("sortSelect"),
+    resultSummary: $("resultSummary"),
+    tableView: $("tableView"),
+    tableBody: $("tableBody"),
+    freqColHeader: $("freqColHeader"),
+    emptyState: $("emptyState"),
+    emptyResetBtn: $("emptyResetBtn"),
+    cardsView: $("cardsView"),
+    cardsGrid: $("cardsGrid"),
+    paginationBar: $("paginationBar"),
+    pageSizeSelect: $("pageSizeSelect"),
+    prevPageBtn: $("prevPageBtn"),
+    nextPageBtn: $("nextPageBtn"),
+    pageInfo: $("pageInfo"),
+    topicsView: $("topicsView"),
+    dirTopicSearch: $("dirTopicSearch"),
+    dirTopicSort: $("dirTopicSort"),
+    dirTopicsBody: $("dirTopicsBody"),
+    companiesView: $("companiesView"),
+    dirCompSearch: $("dirCompSearch"),
+    dirCompSort: $("dirCompSort"),
+    dirCompaniesGrid: $("dirCompaniesGrid"),
+    drawerBackdrop: $("drawerBackdrop"),
+    detailDrawer: $("detailDrawer"),
+    drawerPrevBtn: $("drawerPrevBtn"),
+    drawerNextBtn: $("drawerNextBtn"),
+    drawerCloseBtn: $("drawerCloseBtn"),
+    drawerContent: $("drawerContent"),
+    toast: $("toast"),
+  };
+
+  // ── Utilities ─────────────────────────────────────────────────
+  function esc(str) {
+    return String(str == null ? "" : str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function showToast(msg) {
+    el.toast.textContent = msg;
+    el.toast.classList.remove("hidden");
+    clearTimeout(showToast._t);
+    showToast._t = setTimeout(() => el.toast.classList.add("hidden"), 2600);
+  }
+
+  function ratingClass(r) {
+    if (!r) return "";
+    if (r < 1400) return "r-easy";
+    if (r < 1800) return "r-mid";
+    if (r < 2200) return "r-hard";
+    return "r-elite";
+  }
+
+  function parseNum(input) {
+    const v = input.value.trim();
+    if (v === "") return null;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  }
+
+  function debounce(fn, ms) {
+    let t = null;
+    return (...args) => {
+      clearTimeout(t);
+      t = setTimeout(() => fn(...args), ms);
+    };
+  }
+
+  // Frequency metric for a problem under the active company selection & time window
+  function getActiveFreq(p) {
+    const wi = WIN_INDEX[state.win];
+    if (state.compInclude.size === 0) {
+      return p.peak[wi] || 0;
+    }
+    let best = 0;
+    state.compInclude.forEach((ci) => {
+      const vals = p.compMap.get(ci);
+      if (vals && vals[wi] > best) best = vals[wi];
+    });
+    return best;
+  }
+
+  function getFreqHeaderLabel() {
+    const wShort =
+      state.win === "all" ? "All" : state.win === "gt6m" ? ">6M" : state.win.toUpperCase();
+    if (state.compInclude.size === 1) {
+      const [ci] = state.compInclude;
+      const name = COMPANY_NAMES[ci];
+      const shortName = name.length > 12 ? name.slice(0, 11) + "…" : name;
+      return `Freq (${shortName} · ${wShort})`;
+    }
+    if (state.compInclude.size > 1) {
+      return `Peak (${state.compInclude.size} co · ${wShort})`;
+    }
+    return `Peak Freq (${wShort})`;
+  }
+
+  function hasAnyFilter() {
+    return (
+      state.access !== "all" ||
+      state.status !== "all" ||
+      state.diffs.size > 0 ||
+      state.cats.size > 0 ||
+      state.win !== "all" ||
+      state.search.trim() !== "" ||
+      state.compInclude.size > 0 ||
+      state.topicInclude.size > 0 ||
+      state.topicExclude.size > 0 ||
+      state.freqMin !== null ||
+      state.freqMax !== null ||
+      state.accMin !== null ||
+      state.accMax !== null ||
+      state.minCompanies !== null ||
+      state.ratingMin !== null ||
+      state.ratingMax !== null ||
+      state.ratedOnly
+    );
+  }
+
+  // ── Filtering & Sorting Core ──────────────────────────────────
+  function matchesBaseFilters(p, opts) {
+    const skipDiff = opts && opts.skipDiff;
+    const skipComp = opts && opts.skipComp;
+    const skipTopic = opts && opts.skipTopic;
+
+    if (state.access === "paid" && !p.paid) return false;
+    if (state.access === "free" && p.paid) return false;
+
+    if (state.status !== "all") {
+      if (state.status === "bookmarked") {
+        if (!isBookmarked(p.slug)) return false;
+      } else if (getStatus(p.slug) !== state.status) {
+        return false;
+      }
+    }
+
+    if (!skipDiff && state.diffs.size > 0 && !state.diffs.has(p.diff)) return false;
+    if (state.cats.size > 0 && !state.cats.has(p.catIdx)) return false;
+
+    const wi = WIN_INDEX[state.win];
+    if (state.win !== "all" && p.peak[wi] <= 0) return false;
+
+    if (state.search.trim()) {
+      const tokens = state.search.trim().toLowerCase().split(/\s+/);
+      for (let i = 0; i < tokens.length; i++) {
+        if (!p.searchText.includes(tokens[i])) return false;
+      }
+    }
+
+    if (!skipComp && state.compInclude.size > 0) {
+      if (state.compMode === "all") {
+        for (const ci of state.compInclude) {
+          const vals = p.compMap.get(ci);
+          if (!vals || (state.win !== "all" && vals[wi] <= 0)) return false;
+        }
+      } else {
+        let matched = false;
+        for (const ci of state.compInclude) {
+          const vals = p.compMap.get(ci);
+          if (vals && (state.win === "all" || vals[wi] > 0)) {
+            matched = true;
+            break;
+          }
+        }
+        if (!matched) return false;
+      }
+    }
+
+    if (!skipTopic) {
+      if (state.topicExclude.size > 0) {
+        for (const ti of state.topicExclude) {
+          if (p.tagSet.has(ti)) return false;
+        }
+      }
+      if (state.topicInclude.size > 0) {
+        if (state.topicMode === "all") {
+          for (const ti of state.topicInclude) {
+            if (!p.tagSet.has(ti)) return false;
+          }
+        } else {
+          let matched = false;
+          for (const ti of state.topicInclude) {
+            if (p.tagSet.has(ti)) {
+              matched = true;
+              break;
+            }
+          }
+          if (!matched) return false;
+        }
+      }
+    }
+
+    if (state.minCompanies !== null && p.compCount < state.minCompanies) return false;
+    if (state.accMin !== null && p.acc < state.accMin) return false;
+    if (state.accMax !== null && p.acc > state.accMax) return false;
+
+    if (state.ratedOnly && p.rating <= 0) return false;
+    if (state.ratingMin !== null && (p.rating <= 0 || p.rating < state.ratingMin)) return false;
+    if (state.ratingMax !== null && (p.rating <= 0 || p.rating > state.ratingMax)) return false;
+
+    if (state.freqMin !== null || state.freqMax !== null) {
+      const f = getActiveFreq(p);
+      if (state.freqMin !== null && f < state.freqMin) return false;
+      if (state.freqMax !== null && f > state.freqMax) return false;
+    }
+
+    return true;
+  }
+
+  function recompute(resetPage) {
+    if (resetPage) state.page = 1;
+
+    const list = [];
+    const diffCounts = [0, 0, 0];
+    cachedCompCounts.fill(0);
+    cachedTopicCounts.fill(0);
+    const wi = WIN_INDEX[state.win];
+
+    for (let i = 0; i < PROBLEMS.length; i++) {
+      const p = PROBLEMS[i];
+      if (matchesBaseFilters(p)) {
+        list.push(p);
+      }
+      if (matchesBaseFilters(p, { skipDiff: true })) {
+        diffCounts[p.diff]++;
+      }
+      if (matchesBaseFilters(p, { skipComp: true })) {
+        for (let j = 0; j < p.companies.length; j++) {
+          const e = p.companies[j];
+          if (state.win === "all" || (e[wi + 1] || 0) > 0) {
+            cachedCompCounts[e[0]]++;
+          }
+        }
+      }
+      if (matchesBaseFilters(p, { skipTopic: true })) {
+        for (let j = 0; j < p.tags.length; j++) {
+          cachedTopicCounts[p.tags[j]]++;
+        }
+      }
+    }
+
+    const dir = state.sortDir === "asc" ? 1 : -1;
+    const sb = state.sortBy;
+    list.sort((a, b) => {
+      let cmp = 0;
+      if (sb === "freq") {
+        cmp = getActiveFreq(a) - getActiveFreq(b);
+      } else if (sb === "companies") {
+        cmp = a.compCount - b.compCount;
+      } else if (sb === "id") {
+        const ai = a.id || 999999;
+        const bi = b.id || 999999;
+        cmp = ai - bi;
+      } else if (sb === "title") {
+        cmp = a.title.localeCompare(b.title);
+      } else if (sb === "diff") {
+        cmp = a.diff - b.diff;
+      } else if (sb === "acc") {
+        cmp = a.acc - b.acc;
+      } else if (sb === "rating") {
+        const ar = a.rating || (dir === -1 ? -1 : 99999);
+        const br = b.rating || (dir === -1 ? -1 : 99999);
+        cmp = ar - br;
+      }
+      if (cmp !== 0) return cmp * dir;
+      return b.compCount - a.compCount || (a.id || 999999) - (b.id || 999999);
+    });
+
+    filteredProblems = list;
+
+    renderHeaderProgress();
+    renderDiffFacetCounts(diffCounts);
+    renderCategoryChips();
+    renderCompanyFacet();
+    renderTopicFacet();
+    renderKPIs();
+    renderActivePills();
+    renderSortHeaders();
+
+    if (state.view === "table" || state.view === "cards") {
+      renderProblemViews();
+    } else if (state.view === "topics") {
+      renderTopicsDirectory();
+    } else if (state.view === "companies") {
+      renderCompaniesDirectory();
+    }
+
+    el.clearFiltersBtn.classList.toggle("hidden", !hasAnyFilter());
+    if (initialized) {
+      saveUserState();
+    }
+    syncUrlHash();
+  }
+
+  // ── Rendering Helpers ─────────────────────────────────────────
+  function renderHeaderProgress() {
+    let solved = 0;
+    for (let i = 0; i < PROBLEMS.length; i++) {
+      if (getStatus(PROBLEMS[i].slug) === "solved") solved++;
+    }
+    const total = PROBLEMS.length;
+    const pct = total ? (solved / total) * 100 : 0;
+    el.headerProgressFill.style.width = `${pct.toFixed(1)}%`;
+    el.headerProgressText.textContent = `${solved.toLocaleString()} / ${total.toLocaleString()}`;
+  }
+
+  function renderDiffFacetCounts(counts) {
+    el.diffFilter.querySelectorAll(".diff-btn").forEach((btn) => {
+      const d = Number(btn.dataset.diff);
+      btn.classList.toggle("active", state.diffs.has(d));
+      const span = btn.querySelector(".cnt");
+      if (span) span.textContent = counts[d].toLocaleString();
+    });
+  }
+
+  function renderCategoryChips() {
+    const html = CATEGORIES.map((name, ci) => {
+      const active = state.cats.has(ci) ? "active" : "";
+      return `<button class="chip ${active}" data-cat="${ci}">${esc(name)}</button>`;
+    }).join("");
+    el.categoryFilter.innerHTML = html;
+  }
+
+  function renderCompanyFacet() {
+    el.companySelCount.textContent = String(state.compInclude.size);
+    el.companySelCount.classList.toggle("hidden", state.compInclude.size === 0);
+
+    const q = state.compSearch.trim().toLowerCase();
+    const indices = [];
+    for (let i = 0; i < COMPANIES.length; i++) {
+      if (q && !COMPANY_NAMES[i].toLowerCase().includes(q)) continue;
+      if (state.compInclude.has(i) || cachedCompCounts[i] > 0 || q) {
+        indices.push(i);
+      }
+    }
+    indices.sort((a, b) => {
+      const sa = state.compInclude.has(a) ? 1 : 0;
+      const sb = state.compInclude.has(b) ? 1 : 0;
+      if (sa !== sb) return sb - sa;
+      return cachedCompCounts[b] - cachedCompCounts[a] || COMPANY_NAMES[a].localeCompare(COMPANY_NAMES[b]);
+    });
+
+    const limit = q ? 120 : 80;
+    const shown = indices.slice(0, limit);
+    if (shown.length === 0) {
+      el.companyList.innerHTML = `<div class="facet-empty">No matching companies</div>`;
+      return;
+    }
+    const rows = shown
+      .map((ci) => {
+        const sel = state.compInclude.has(ci) ? "selected" : "";
+        return `<div class="facet-row ${sel}" data-ci="${ci}" title="${esc(COMPANY_NAMES[ci])}">
+          <span class="facet-name">${esc(COMPANY_NAMES[ci])}</span>
+          <span class="facet-cnt">${cachedCompCounts[ci]}</span>
+        </div>`;
+      })
+      .join("");
+    const tail =
+      indices.length > limit
+        ? `<div class="facet-empty">+${indices.length - limit} more — type to search</div>`
+        : "";
+    el.companyList.innerHTML = rows + tail;
+  }
+
+  function renderTopicFacet() {
+    const selTotal = state.topicInclude.size + state.topicExclude.size;
+    el.topicSelCount.textContent = String(selTotal);
+    el.topicSelCount.classList.toggle("hidden", selTotal === 0);
+
+    const q = state.topicSearch.trim().toLowerCase();
+    const indices = [];
+    for (let i = 0; i < TOPICS.length; i++) {
+      if (q && !TOPICS[i].toLowerCase().includes(q)) continue;
+      indices.push(i);
+    }
+    indices.sort((a, b) => {
+      const sa = state.topicInclude.has(a) || state.topicExclude.has(a) ? 1 : 0;
+      const sb = state.topicInclude.has(b) || state.topicExclude.has(b) ? 1 : 0;
+      if (sa !== sb) return sb - sa;
+      return cachedTopicCounts[b] - cachedTopicCounts[a] || TOPICS[a].localeCompare(TOPICS[b]);
+    });
+
+    if (indices.length === 0) {
+      el.topicList.innerHTML = `<div class="facet-empty">No matching topics</div>`;
+      return;
+    }
+    el.topicList.innerHTML = indices
+      .map((ti) => {
+        const inc = state.topicInclude.has(ti);
+        const exc = state.topicExclude.has(ti);
+        const cls = inc ? "selected" : exc ? "excluded" : "";
+        return `<div class="facet-row ${cls}" data-ti="${ti}" title="Click to include · click − to exclude">
+          <span class="facet-name">${esc(TOPICS[ti])}</span>
+          <span class="facet-cnt">${cachedTopicCounts[ti]}</span>
+          <button type="button" class="facet-excl-btn" data-excl-ti="${ti}" title="${exc ? "Remove exclusion" : "Exclude topic"}">−</button>
+        </div>`;
+      })
+      .join("");
+  }
+
+  function renderKPIs() {
+    const list = filteredProblems;
+    const n = list.length;
+    let e = 0,
+      m = 0,
+      h = 0,
+      paid = 0,
+      solved = 0;
+    for (let i = 0; i < n; i++) {
+      const p = list[i];
+      if (p.diff === 0) e++;
+      else if (p.diff === 1) m++;
+      else h++;
+      if (p.paid) paid++;
+      if (getStatus(p.slug) === "solved") solved++;
+    }
+
+    el.kpiTotal.textContent = n.toLocaleString();
+    el.kpiTotalSub.textContent = `of ${PROBLEMS.length.toLocaleString()}`;
+    el.kpiEasy.textContent = e.toLocaleString();
+    el.kpiMed.textContent = m.toLocaleString();
+    el.kpiHard.textContent = h.toLocaleString();
+
+    const segs = el.kpiDiffBar.querySelectorAll(".seg");
+    segs[0].style.width = n ? `${(e / n) * 100}%` : "0%";
+    segs[1].style.width = n ? `${(m / n) * 100}%` : "0%";
+    segs[2].style.width = n ? `${(h / n) * 100}%` : "0%";
+
+    el.kpiPaid.textContent = paid.toLocaleString();
+    el.kpiPaidSub.textContent = n ? `${((paid / n) * 100).toFixed(1)}%` : "0%";
+    el.kpiSolved.textContent = solved.toLocaleString();
+    el.kpiSolvedSub.textContent = n ? `${((solved / n) * 100).toFixed(1)}%` : "0%";
+  }
+
+  function renderActivePills() {
+    const pills = [];
+    const add = (label, key, cls = "") =>
+      pills.push(
+        `<span class="pill-filter ${cls}">${esc(label)} <button type="button" data-rm="${esc(key)}" aria-label="Remove filter">×</button></span>`
+      );
+
+    if (state.access === "paid") add("Paid-Only (Locked)", "access", "gold");
+    if (state.access === "free") add("Free Only", "access");
+    if (state.status !== "all") add(`Status: ${state.status}`, "status");
+    if (state.win !== "all") add(`Window: ${WIN_LABELS[state.win]}`, "win");
+    if (state.search.trim()) add(`Search: "${state.search.trim()}"`, "search");
+
+    state.diffs.forEach((d) => add(DIFF_LABELS[d], `diff:${d}`));
+    state.cats.forEach((ci) => add(`Category: ${CATEGORIES[ci]}`, `cat:${ci}`));
+    state.compInclude.forEach((ci) => add(COMPANY_NAMES[ci], `comp:${ci}`));
+    state.topicInclude.forEach((ti) => add(TOPICS[ti], `topic:${ti}`));
+    state.topicExclude.forEach((ti) => add(`NOT ${TOPICS[ti]}`, `xtopic:${ti}`, "exclude"));
+
+    if (state.freqMin !== null || state.freqMax !== null) {
+      add(`Freq: ${state.freqMin ?? 0}–${state.freqMax ?? 100}`, "freq");
+    }
+    if (state.accMin !== null || state.accMax !== null) {
+      add(`Accept: ${state.accMin ?? 0}%–${state.accMax ?? 100}%`, "acc");
+    }
+    if (state.minCompanies !== null) {
+      add(`Companies ≥ ${state.minCompanies}`, "mincomp");
+    }
+    if (state.ratedOnly || state.ratingMin !== null || state.ratingMax !== null) {
+      const rTxt =
+        state.ratingMin !== null || state.ratingMax !== null
+          ? `Rating: ${state.ratingMin ?? "any"}–${state.ratingMax ?? "any"}`
+          : "Rated only";
+      add(rTxt, "rating");
+    }
+
+    if (pills.length === 0) {
+      el.activePills.classList.add("hidden");
+      el.activePills.innerHTML = "";
+    } else {
+      el.activePills.classList.remove("hidden");
+      el.activePills.innerHTML =
+        pills.join("") + `<button type="button" class="link-btn" data-rm="ALL">Clear all</button>`;
+    }
+  }
+
+  function renderSortHeaders() {
+    el.freqColHeader.innerHTML = `${esc(getFreqHeaderLabel())} <span class="sort-arrow"></span>`;
+    document.querySelectorAll(".data-table thead th.sortable").forEach((th) => {
+      const s = th.dataset.sort;
+      const arrow = th.querySelector(".sort-arrow");
+      if (!arrow) return;
+      arrow.textContent = s === state.sortBy ? (state.sortDir === "asc" ? "↑" : "↓") : "";
+    });
+    const combined = `${state.sortBy}:${state.sortDir}`;
+    if ([...el.sortSelect.options].some((o) => o.value === combined)) {
+      el.sortSelect.value = combined;
+    }
+  }
+
+  function renderProblemViews() {
+    const total = filteredProblems.length;
+    const totalPages = Math.max(1, Math.ceil(total / state.pageSize));
+    if (state.page > totalPages) state.page = totalPages;
+    if (state.page < 1) state.page = 1;
+
+    const start = (state.page - 1) * state.pageSize;
+    const end = Math.min(total, start + state.pageSize);
+    const slice = filteredProblems.slice(start, end);
+
+    el.resultSummary.textContent = total
+      ? `${(start + 1).toLocaleString()}–${end.toLocaleString()} of ${total.toLocaleString()}`
+      : "0 results";
+    el.pageInfo.textContent = `Page ${state.page} / ${totalPages}`;
+    el.prevPageBtn.disabled = state.page <= 1;
+    el.nextPageBtn.disabled = state.page >= totalPages;
+
+    const isEmpty = total === 0;
+    el.emptyState.classList.toggle("hidden", !isEmpty);
+    el.paginationBar.classList.toggle("hidden", isEmpty);
+
+    if (state.view === "table") {
+      renderTableRows(slice);
+    } else {
+      renderCards(slice);
+    }
+  }
+
+  function lockBadgeHtml() {
+    return `<span class="lock-badge" title="Paid-Only (Locked)">
+      <svg width="9" height="9" viewBox="0 0 24 24" fill="currentColor"><path d="M17 11V7a5 5 0 0 0-10 0v4H5a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7a2 2 0 0 0-2-2h-2zm-8-4a3 3 0 0 1 6 0v4H9V7z"/></svg>
+      Locked
+    </span>`;
+  }
+
+  function statusGlyph(st) {
+    if (st === "solved") return "✓";
+    if (st === "attempted") return "·";
+    return "";
+  }
+
+  function renderTopCompaniesInline(p, maxShown) {
+    const wi = WIN_INDEX[state.win];
+    let entries = p.companies;
+    if (state.win !== "all" || state.compInclude.size > 0) {
+      entries = p.companies.slice().sort((a, b) => {
+        const as = state.compInclude.has(a[0]) ? 1 : 0;
+        const bs = state.compInclude.has(b[0]) ? 1 : 0;
+        if (as !== bs) return bs - as;
+        return (b[wi + 1] || 0) - (a[wi + 1] || 0) || (b[1] || 0) - (a[1] || 0);
+      });
+    }
+    const shown = entries.slice(0, maxShown);
+    const pills = shown
+      .map((e) => {
+        const name = COMPANY_NAMES[e[0]];
+        return `<button type="button" class="mini-pill comp" data-qcomp="${e[0]}" title="Filter by ${esc(name)}">${esc(name)}</button>`;
+      })
+      .join("");
+    const rem = entries.length - shown.length;
+    const more =
+      rem > 0
+        ? `<button type="button" class="mini-pill more" data-open="${esc(p.slug)}" title="View all ${entries.length} companies">+${rem}</button>`
+        : "";
+    return `<div class="pill-list"><span class="comp-count-pill" title="Asked by ${p.compCount} companies">${p.compCount}</span>${pills}${more}</div>`;
+  }
+
+  function renderTagsInline(p, maxShown) {
+    if (state.hideTags) {
+      return `<span class="tags-hidden-msg">Hidden (spoiler-free)</span>`;
+    }
+    if (p.tags.length === 0) {
+      return `<span class="tags-hidden-msg">${esc(p.catName)}</span>`;
+    }
+    const shown = p.tags.slice(0, maxShown);
+    const pills = shown
+      .map(
+        (ti) =>
+          `<button type="button" class="mini-pill" data-qtopic="${ti}" title="Filter by ${esc(TOPICS[ti])}">${esc(TOPICS[ti])}</button>`
+      )
+      .join("");
+    const rem = p.tags.length - shown.length;
+    const more =
+      rem > 0
+        ? `<button type="button" class="mini-pill more" data-open="${esc(p.slug)}">+${rem}</button>`
+        : "";
+    return `<div class="pill-list">${pills}${more}</div>`;
+  }
+
+  function renderTableRows(slice) {
+    el.tableBody.innerHTML = slice
+      .map((p) => {
+        const st = getStatus(p.slug);
+        const bm = isBookmarked(p.slug);
+        const f = getActiveFreq(p);
+        const hasNote = Boolean(getNote(p.slug));
+        const dCls = DIFF_CLASSES[p.diff];
+        const catChip = p.catName !== "Algorithms" ? `<span class="cat-badge">${esc(p.catName)}</span>` : "";
+        const solChip = p.sol
+          ? `<a class="sol-link" href="${esc(SOL_BASE + p.sol)}" target="_blank" rel="noopener noreferrer" title="Open community solution on GitHub (doocs/leetcode)">Sol</a>`
+          : "";
+        const ratingHtml = p.rating
+          ? `<span class="rating-pill ${ratingClass(p.rating)}" title="${esc(p.contest)}">${p.rating}</span>`
+          : `<span class="rating-none">—</span>`;
+        const statusLabel = st === "solved" ? "Solved — click to mark todo" : st === "attempted" ? "Attempted — click to mark solved" : "Todo — click to mark solved";
+        const starLabel = bm ? "Remove bookmark" : "Bookmark problem";
+
+        return `<tr class="${st === "solved" ? "is-solved" : ""}">
+          <td class="col-status">
+            <button type="button" class="status-btn ${st}" data-toggle-status="${esc(p.slug)}" title="${statusLabel}" aria-label="${statusLabel}">${statusGlyph(st)}</button>
+          </td>
+          <td class="col-star">
+            <button type="button" class="star-btn ${bm ? "active" : ""}" data-toggle-bm="${esc(p.slug)}" title="${starLabel}" aria-label="${starLabel}">${bm ? "★" : "☆"}</button>
+          </td>
+          <td class="col-id">${p.id || "—"}</td>
+          <td class="col-title">
+            <div class="title-cell">
+              <div class="title-line">
+                <a class="problem-link" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">${esc(p.title)}</a>
+                ${hasNote ? '<span class="note-dot" title="Has personal notes">●</span>' : ""}
+              </div>
+              <div class="title-sub">
+                ${p.paid ? lockBadgeHtml() : ""}
+                ${catChip}
+                ${solChip}
+                ${renderTagsInline(p, 3)}
+              </div>
+            </div>
+          </td>
+          <td class="col-diff"><span class="diff-pill ${dCls}">${DIFF_LABELS[p.diff]}</span></td>
+          <td class="col-rating">${ratingHtml}</td>
+          <td class="col-acc">${p.acc.toFixed(1)}%</td>
+          <td class="col-freq">
+            <div class="freq-cell">
+              <div class="freq-top"><span>${f.toFixed(1)}</span></div>
+              <div class="freq-bar"><div class="freq-bar-fill" style="width:${Math.min(100, f)}%"></div></div>
+            </div>
+          </td>
+          <td class="col-comps">${renderTopCompaniesInline(p, 2)}</td>
+          <td class="col-act">
+            <button type="button" class="icon-btn" data-open="${esc(p.slug)}" title="Details, company frequencies &amp; notes" aria-label="Problem details">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+            </button>
+          </td>
+        </tr>`;
+      })
+      .join("");
+  }
+
+  function renderCards(slice) {
+    el.cardsGrid.innerHTML = slice
+      .map((p) => {
+        const st = getStatus(p.slug);
+        const bm = isBookmarked(p.slug);
+        const f = getActiveFreq(p);
+        const dCls = DIFF_CLASSES[p.diff];
+        const statusLabel = st === "solved" ? "Solved — click to mark todo" : "Mark as solved";
+        const starLabel = bm ? "Remove bookmark" : "Bookmark problem";
+        return `<article class="prob-card ${st === "solved" ? "is-solved" : ""}">
+          <div class="prob-card-head">
+            <div class="prob-card-title-row">
+              <button type="button" class="status-btn ${st}" data-toggle-status="${esc(p.slug)}" title="${statusLabel}" aria-label="${statusLabel}">${statusGlyph(st)}</button>
+              <div>
+                <a class="prob-card-title" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">${p.id ? p.id + ". " : ""}${esc(p.title)}</a>
+              </div>
+            </div>
+            <button type="button" class="star-btn ${bm ? "active" : ""}" data-toggle-bm="${esc(p.slug)}" title="${starLabel}" aria-label="${starLabel}">${bm ? "★" : "☆"}</button>
+          </div>
+          <div class="prob-card-meta">
+            <span class="diff-pill ${dCls}">${DIFF_LABELS[p.diff]}</span>
+            ${p.paid ? lockBadgeHtml() : ""}
+            ${p.catName !== "Algorithms" ? `<span class="cat-badge">${esc(p.catName)}</span>` : ""}
+            ${p.rating ? `<span class="rating-pill ${ratingClass(p.rating)}">${p.rating}</span>` : ""}
+          </div>
+          <div class="prob-card-stats">
+            <div><div class="card-stat-lbl">Freq</div><div class="card-stat-val">${f.toFixed(1)}</div></div>
+            <div><div class="card-stat-lbl">Accept</div><div class="card-stat-val">${p.acc.toFixed(1)}%</div></div>
+            <div><div class="card-stat-lbl">Companies</div><div class="card-stat-val">${p.compCount}</div></div>
+          </div>
+          ${renderTagsInline(p, 4)}
+          <div class="prob-card-foot">
+            ${renderTopCompaniesInline(p, 2)}
+            <button type="button" class="btn btn-sm" data-open="${esc(p.slug)}">Details</button>
+          </div>
+        </article>`;
+      })
+      .join("");
+  }
+
+  // ── Directory Views ───────────────────────────────────────────
+  function renderTopicsDirectory() {
+    const q = state.dirTopicSearch.trim().toLowerCase();
+    const [key, dir] = state.dirTopicSort.split(":");
+    const mult = dir === "asc" ? 1 : -1;
+
+    const rows = TOPIC_BASE.filter((t) => !q || t.name.toLowerCase().includes(q)).map((t) => {
+      let solved = 0;
+      for (let i = 0; i < t.slugs.length; i++) {
+        if (getStatus(t.slugs[i]) === "solved") solved++;
+      }
+      const avgRating = t.ratingCnt ? Math.round(t.ratingSum / t.ratingCnt) : 0;
+      const solvedPct = t.total ? (solved / t.total) * 100 : 0;
+      return { ...t, solved, solvedPct, avgRating };
+    });
+
+    rows.sort((a, b) => {
+      if (key === "name") return a.name.localeCompare(b.name) * mult;
+      if (key === "paid") return (a.paid - b.paid) * mult || b.total - a.total;
+      if (key === "solved") return (a.solvedPct - b.solvedPct) * mult || b.total - a.total;
+      if (key === "rating") return (a.avgRating - b.avgRating) * mult || b.total - a.total;
+      return (a.total - b.total) * mult;
+    });
+
+    el.dirTopicsBody.innerHTML = rows
+      .map((t) => {
+        const [e, m, h] = t.diffs;
+        return `<tr data-dir-topic="${t.ti}">
+          <td><b>${esc(t.name)}</b></td>
+          <td class="num">${t.total.toLocaleString()}</td>
+          <td class="num" style="color:${t.paid ? "var(--gold)" : "var(--text-muted)"}">${t.paid.toLocaleString()}</td>
+          <td>
+            <div class="dir-mix-bar" title="Easy ${e} · Medium ${m} · Hard ${h}">
+              <div class="e" style="width:${(e / t.total) * 100}%"></div>
+              <div class="m" style="width:${(m / t.total) * 100}%"></div>
+              <div class="h" style="width:${(h / t.total) * 100}%"></div>
+            </div>
+          </td>
+          <td class="num">${t.avgRating || "—"}</td>
+          <td>
+            <div class="dir-prog">
+              <div class="dir-prog-bar"><div class="dir-prog-fill" style="width:${t.solvedPct.toFixed(1)}%"></div></div>
+              <span>${t.solved.toLocaleString()}/${t.total.toLocaleString()}</span>
+            </div>
+          </td>
+        </tr>`;
+      })
+      .join("");
+  }
+
+  function renderCompaniesDirectory() {
+    const q = state.dirCompSearch.trim().toLowerCase();
+    const [key, dir] = state.dirCompSort.split(":");
+    const mult = dir === "asc" ? 1 : -1;
+
+    const rows = COMPANIES.map((c, ci) => {
+      let solved = 0;
+      const slugs = COMP_SLUGS[ci];
+      for (let i = 0; i < slugs.length; i++) {
+        if (getStatus(slugs[i]) === "solved") solved++;
+      }
+      return {
+        ci,
+        name: c[0],
+        total: c[1],
+        r30d: c[3],
+        r3m: c[4],
+        r6m: c[5],
+        paid: c[7],
+        solved,
+        solvedPct: c[1] ? (solved / c[1]) * 100 : 0,
+      };
+    }).filter((c) => !q || c.name.toLowerCase().includes(q));
+
+    rows.sort((a, b) => {
+      if (key === "name") return a.name.localeCompare(b.name) * mult;
+      if (key === "30d") return (a.r30d - b.r30d) * mult || b.total - a.total;
+      if (key === "3m") return (a.r3m - b.r3m) * mult || b.total - a.total;
+      if (key === "6m") return (a.r6m - b.r6m) * mult || b.total - a.total;
+      if (key === "paid") return (a.paid - b.paid) * mult || b.total - a.total;
+      if (key === "solved") return (a.solvedPct - b.solvedPct) * mult || b.total - a.total;
+      return (a.total - b.total) * mult;
+    });
+
+    el.dirCompaniesGrid.innerHTML = rows
+      .map(
+        (c) => `<button type="button" class="comp-card" data-dir-comp="${c.ci}">
+          <div class="comp-card-top">
+            <span class="comp-card-name" title="${esc(c.name)}">${esc(c.name)}</span>
+            <span class="comp-card-total">${c.total.toLocaleString()}</span>
+          </div>
+          <div class="comp-card-windows">
+            <span>30d <b>${c.r30d.toLocaleString()}</b></span>
+            <span>3m <b>${c.r3m.toLocaleString()}</b></span>
+            <span>6m <b>${c.r6m.toLocaleString()}</b></span>
+            ${c.paid ? `<span class="gold">★ ${c.paid.toLocaleString()}</span>` : ""}
+          </div>
+          <div class="dir-prog">
+            <div class="dir-prog-bar" style="flex:1"><div class="dir-prog-fill" style="width:${c.solvedPct.toFixed(1)}%"></div></div>
+            <span>${c.solved.toLocaleString()}/${c.total.toLocaleString()}</span>
+          </div>
+        </button>`
+      )
+      .join("");
+  }
+
+  // ── View Switching ────────────────────────────────────────────
+  function setView(view) {
+    state.view = view;
+    el.viewTabs.querySelectorAll(".tab-btn").forEach((b) => {
+      const active = b.dataset.view === view;
+      b.classList.toggle("active", active);
+      b.setAttribute("aria-selected", String(active));
+    });
+    const isProbView = view === "table" || view === "cards";
+    el.tableView.classList.toggle("hidden", view !== "table");
+    el.cardsView.classList.toggle("hidden", view !== "cards");
+    el.topicsView.classList.toggle("hidden", view !== "topics");
+    el.companiesView.classList.toggle("hidden", view !== "companies");
+    el.problemToolbarControls.classList.toggle("hidden", !isProbView);
+    el.paginationBar.classList.toggle("hidden", !isProbView || filteredProblems.length === 0);
+
+    if (isProbView) renderProblemViews();
+    else if (view === "topics") renderTopicsDirectory();
+    else if (view === "companies") renderCompaniesDirectory();
+    if (initialized) saveUserState();
+    syncUrlHash();
+  }
+
+  // ── Problem Detail Slide-Over Drawer ──────────────────────────
+  function openDrawer(slug) {
+    const p = PROBLEMS_BY_SLUG.get(slug);
+    if (!p) return;
+    state.drawerSlug = slug;
+    el.drawerBackdrop.classList.remove("hidden");
+    el.detailDrawer.classList.remove("hidden");
+    renderDrawer(p);
+  }
+
+  function closeDrawer() {
+    state.drawerSlug = null;
+    el.drawerBackdrop.classList.add("hidden");
+    el.detailDrawer.classList.add("hidden");
+  }
+
+  function stepDrawer(delta) {
+    if (!state.drawerSlug || filteredProblems.length === 0) return;
+    const idx = filteredProblems.findIndex((x) => x.slug === state.drawerSlug);
+    if (idx === -1) return;
+    const nextIdx = (idx + delta + filteredProblems.length) % filteredProblems.length;
+    openDrawer(filteredProblems[nextIdx].slug);
+  }
+
+  function renderDrawer(p) {
+    const st = getStatus(p.slug);
+    const bm = isBookmarked(p.slug);
+    const dCls = DIFF_CLASSES[p.diff];
+    const wiSort =
+      state.drawerCompSort === "name"
+        ? -1
+        : state.drawerCompSort === "win"
+        ? WIN_INDEX[state.win]
+        : WIN_INDEX[state.drawerCompSort] ?? 0;
+
+    const compRows = p.companies.slice().sort((a, b) => {
+      if (wiSort === -1) return COMPANY_NAMES[a[0]].localeCompare(COMPANY_NAMES[b[0]]);
+      const av = a[wiSort + 1] || 0;
+      const bv = b[wiSort + 1] || 0;
+      if (bv !== av) return bv - av;
+      return (b[1] || 0) - (a[1] || 0);
+    });
+
+    const listIdx = filteredProblems.findIndex((x) => x.slug === p.slug);
+    el.drawerPrevBtn.disabled = listIdx === -1 || filteredProblems.length < 2;
+    el.drawerNextBtn.disabled = listIdx === -1 || filteredProblems.length < 2;
+
+    const fmtVal = (v) => {
+      if (!v) return `<td class="zero">—</td>`;
+      return `<td class="${v >= 70 ? "hot" : ""}">${Number(v).toFixed(1)}</td>`;
+    };
+
+    el.drawerContent.innerHTML = `
+      <div>
+        <h2 class="drawer-title">
+          ${p.id ? `<span class="drawer-id">#${p.id}</span>` : ""}${esc(p.title)}
+        </h2>
+      </div>
+      <div class="drawer-badges">
+        <span class="diff-pill ${dCls}">${DIFF_LABELS[p.diff]}</span>
+        ${p.paid ? lockBadgeHtml() : `<span class="cat-badge">Free</span>`}
+        <span class="cat-badge">${esc(p.catName)}</span>
+        <span class="cat-badge">Accept ${p.acc.toFixed(1)}%</span>
+        ${p.rating ? `<span class="rating-pill ${ratingClass(p.rating)}">Elo ${p.rating}${p.contest ? " · " + esc(p.contest) : ""}</span>` : ""}
+      </div>
+      <div class="drawer-actions">
+        <a class="btn btn-primary" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">Open Problem ↗</a>
+        ${p.sol ? `<a class="btn" href="${esc(SOL_BASE + p.sol)}" target="_blank" rel="noopener noreferrer">Doocs Solution ↗</a>` : ""}
+        <button type="button" class="btn" id="drawerBmBtn">${bm ? "★ Bookmarked" : "☆ Bookmark"}</button>
+      </div>
+      <div>
+        <div class="drawer-section-title">Progress Status</div>
+        <div class="status-seg" id="drawerStatusSeg">
+          <button type="button" data-st="todo" class="${st === "todo" ? "active" : ""}">Todo</button>
+          <button type="button" data-st="attempted" class="s-attempted ${st === "attempted" ? "active" : ""}">Attempted</button>
+          <button type="button" data-st="solved" class="s-solved ${st === "solved" ? "active" : ""}">Solved</button>
+        </div>
+      </div>
+      <div>
+        <div class="drawer-section-title"><span>Topics (${p.tags.length})</span></div>
+        ${
+          p.tags.length
+            ? `<div class="pill-list">${p.tags
+                .map((ti) => `<button type="button" class="mini-pill" data-drawer-topic="${ti}">${esc(TOPICS[ti])}</button>`)
+                .join("")}</div>`
+            : `<span class="tags-hidden-msg">No topic tags listed (${esc(p.catName)})</span>`
+        }
+      </div>
+      <div>
+        <div class="drawer-section-title"><span>Personal Notes</span><span class="filter-sub">Auto-saved locally</span></div>
+        <textarea id="drawerNotesInput" class="drawer-notes" placeholder="Key insight, time/space complexity, edge cases, pitfalls…">${esc(getNote(p.slug))}</textarea>
+      </div>
+      <div>
+        <div class="drawer-section-title">
+          <span>Company Frequencies (${compRows.length})</span>
+          <span class="filter-sub">Click header to sort</span>
+        </div>
+        <table class="drawer-comp-table">
+          <thead>
+            <tr>
+              <th data-cs="name">Company</th>
+              <th data-cs="30d">30d</th>
+              <th data-cs="3m">3m</th>
+              <th data-cs="6m">6m</th>
+              <th data-cs="gt6m">&gt;6m</th>
+              <th data-cs="all">All</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${compRows
+              .map(
+                (e) => `<tr>
+                  <td><button type="button" class="drawer-comp-link" data-drawer-comp="${e[0]}">${esc(COMPANY_NAMES[e[0]])}</button></td>
+                  ${fmtVal(e[2])}
+                  ${fmtVal(e[3])}
+                  ${fmtVal(e[4])}
+                  ${fmtVal(e[5])}
+                  ${fmtVal(e[1])}
+                </tr>`
+              )
+              .join("")}
+          </tbody>
+        </table>
+      </div>
+    `;
+
+    $("drawerBmBtn").onclick = () => {
+      toggleBookmark(p.slug);
+      renderDrawer(p);
+      recompute(false);
+    };
+    $("drawerStatusSeg").querySelectorAll("button").forEach((b) => {
+      b.onclick = () => {
+        setStatus(p.slug, b.dataset.st);
+        renderDrawer(p);
+        recompute(false);
+      };
+    });
+    const notesEl = $("drawerNotesInput");
+    notesEl.addEventListener(
+      "input",
+      debounce(() => {
+        setNote(p.slug, notesEl.value);
+        if (state.view === "table") renderProblemViews();
+      }, 250)
+    );
+    el.drawerContent.querySelectorAll("[data-drawer-topic]").forEach((btn) => {
+      btn.onclick = () => {
+        state.topicInclude.add(Number(btn.dataset.drawerTopic));
+        closeDrawer();
+        setView("table");
+        recompute(true);
+      };
+    });
+    el.drawerContent.querySelectorAll("[data-drawer-comp]").forEach((btn) => {
+      btn.onclick = () => {
+        state.compInclude.clear();
+        state.compInclude.add(Number(btn.dataset.drawerComp));
+        state.sortBy = "freq";
+        state.sortDir = "desc";
+        closeDrawer();
+        setView("table");
+        recompute(true);
+      };
+    });
+    el.drawerContent.querySelectorAll(".drawer-comp-table th[data-cs]").forEach((th) => {
+      th.onclick = () => {
+        state.drawerCompSort = th.dataset.cs;
+        renderDrawer(p);
+      };
+    });
+  }
+
+  // ── CSV Export & Full Data Backup (Import / Export) ───────────
+  function exportFilteredCsv() {
+    if (filteredProblems.length === 0) {
+      showToast("Nothing to export");
+      return;
+    }
+    const q = (v) => `"${String(v == null ? "" : v).replace(/"/g, '""')}"`;
+    const header = [
+      "ID",
+      "Title",
+      "Difficulty",
+      "Paid-Only",
+      "Category",
+      "Status",
+      "Acceptance %",
+      "Contest Rating",
+      `Frequency (${WIN_LABELS[state.win]})`,
+      "Company Count",
+      "Top Companies",
+      "Topics",
+      "URL",
+    ];
+    const lines = [header.map(q).join(",")];
+    filteredProblems.forEach((p) => {
+      const topComps = p.companies.slice(0, 5).map((e) => COMPANY_NAMES[e[0]]).join("; ");
+      lines.push(
+        [
+          p.id || "",
+          p.title,
+          DIFF_LABELS[p.diff],
+          p.paid ? "Yes" : "No",
+          p.catName,
+          getStatus(p.slug),
+          p.acc.toFixed(1),
+          p.rating || "",
+          getActiveFreq(p).toFixed(1),
+          p.compCount,
+          topComps,
+          p.tagNames.join("; "),
+          p.url,
+        ]
+          .map(q)
+          .join(",")
+      );
+    });
+    downloadBlob(lines.join("\n"), `company-wise-problems-${state.access}-${state.win}.csv`, "text/csv;charset=utf-8");
+    showToast(`Exported ${filteredProblems.length.toLocaleString()} problems to CSV`);
+  }
+
+  function downloadBlob(content, filename, mime) {
+    const blob = new Blob([content], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  // ── URL Hash State Sync (name-based for update resilience) ────
+  function syncUrlHash() {
+    const params = new URLSearchParams();
+    if (state.access !== "all") params.set("access", state.access);
+    if (state.win !== "all") params.set("win", state.win);
+    if (state.status !== "all") params.set("status", state.status);
+    if (state.diffs.size) params.set("diff", [...state.diffs].join(","));
+    if (state.cats.size) params.set("cat", [...state.cats].map((ci) => CATEGORIES[ci]).join(","));
+    if (state.compInclude.size) params.set("co", [...state.compInclude].map((ci) => COMPANY_NAMES[ci]).join(","));
+    if (state.compMode === "all") params.set("cmode", "all");
+    if (state.topicInclude.size) params.set("tag", [...state.topicInclude].map((ti) => TOPICS[ti]).join(","));
+    if (state.topicExclude.size) params.set("xtag", [...state.topicExclude].map((ti) => TOPICS[ti]).join(","));
+    if (state.topicMode === "all") params.set("tmode", "all");
+    if (state.search.trim()) params.set("q", state.search.trim());
+    if (state.freqMin !== null) params.set("fmin", String(state.freqMin));
+    if (state.freqMax !== null) params.set("fmax", String(state.freqMax));
+    if (state.accMin !== null) params.set("amin", String(state.accMin));
+    if (state.accMax !== null) params.set("amax", String(state.accMax));
+    if (state.minCompanies !== null) params.set("mco", String(state.minCompanies));
+    if (state.ratingMin !== null) params.set("rmin", String(state.ratingMin));
+    if (state.ratingMax !== null) params.set("rmax", String(state.ratingMax));
+    if (state.ratedOnly) params.set("rated", "1");
+    if (state.view !== "table") params.set("view", state.view);
+    if (state.sortBy !== "companies" || state.sortDir !== "desc") {
+      params.set("sort", `${state.sortBy}:${state.sortDir}`);
+    }
+    const str = params.toString();
+    const target = str ? "#" + str : window.location.pathname + window.location.search;
+    try {
+      history.replaceState(null, "", target);
+    } catch {
+      /* ignore on restricted origins */
+    }
+  }
+
+  function resolveNameOrIdxList(raw, map, maxLen) {
+    const out = new Set();
+    raw.split(",").forEach((tok) => {
+      if (!tok) return;
+      if (map.has(tok)) out.add(map.get(tok));
+      else if (/^\d+$/.test(tok)) {
+        const n = Number(tok);
+        if (n >= 0 && n < maxLen) out.add(n);
+      }
+    });
+    return out;
+  }
+
+  function restoreFromUrlHash() {
+    const raw = window.location.hash.replace(/^#/, "");
+    if (!raw) return false;
+    const p = new URLSearchParams(raw);
+    if (["all", "paid", "free"].includes(p.get("access"))) state.access = p.get("access");
+    if (WIN_INDEX[p.get("win")] !== undefined) state.win = p.get("win");
+    if (["all", "todo", "attempted", "solved", "bookmarked"].includes(p.get("status"))) state.status = p.get("status");
+    if (p.get("diff")) {
+      state.diffs = new Set(p.get("diff").split(",").map(Number).filter((x) => x >= 0 && x <= 2));
+    }
+    if (p.get("cat")) state.cats = resolveNameOrIdxList(p.get("cat"), CAT_TO_IDX, CATEGORIES.length);
+    if (p.get("co")) state.compInclude = resolveNameOrIdxList(p.get("co"), COMP_TO_IDX, COMPANIES.length);
+    if (p.get("cmode") === "all" || p.get("cmode") === "any") state.compMode = p.get("cmode");
+    if (p.get("tag")) state.topicInclude = resolveNameOrIdxList(p.get("tag"), TOPIC_TO_IDX, TOPICS.length);
+    if (p.get("xtag")) state.topicExclude = resolveNameOrIdxList(p.get("xtag"), TOPIC_TO_IDX, TOPICS.length);
+    if (p.get("tmode") === "all" || p.get("tmode") === "any") state.topicMode = p.get("tmode");
+    if (p.has("q")) state.search = p.get("q") || "";
+    if (p.has("fmin")) state.freqMin = sanitizeNullableNum(p.get("fmin"));
+    if (p.has("fmax")) state.freqMax = sanitizeNullableNum(p.get("fmax"));
+    if (p.has("amin")) state.accMin = sanitizeNullableNum(p.get("amin"));
+    if (p.has("amax")) state.accMax = sanitizeNullableNum(p.get("amax"));
+    if (p.has("mco")) state.minCompanies = sanitizeNullableNum(p.get("mco"));
+    if (p.has("rmin")) state.ratingMin = sanitizeNullableNum(p.get("rmin"));
+    if (p.has("rmax")) state.ratingMax = sanitizeNullableNum(p.get("rmax"));
+    if (p.get("rated") === "1") state.ratedOnly = true;
+    if (VALID_VIEWS.includes(p.get("view"))) state.view = p.get("view");
+    if (p.get("sort") && p.get("sort").includes(":")) {
+      const [sb, sd] = p.get("sort").split(":");
+      if (VALID_SORTS.includes(sb)) state.sortBy = sb;
+      if (sd === "asc" || sd === "desc") state.sortDir = sd;
+    }
+    return true;
+  }
+
+  function syncControlsFromState() {
+    el.searchInput.value = state.search;
+    el.accessSegment.querySelectorAll(".seg-btn").forEach((b) => {
+      const a = b.dataset.access === state.access;
+      b.classList.toggle("active", a);
+      b.setAttribute("aria-selected", String(a));
+    });
+    el.statusFilter.querySelectorAll(".chip").forEach((b) => b.classList.toggle("active", b.dataset.status === state.status));
+    el.windowFilter.querySelectorAll(".chip").forEach((b) => b.classList.toggle("active", b.dataset.win === state.win));
+    el.companyModeSwitch.querySelectorAll(".mode-btn").forEach((b) => b.classList.toggle("active", b.dataset.mode === state.compMode));
+    el.topicModeSwitch.querySelectorAll(".mode-btn").forEach((b) => b.classList.toggle("active", b.dataset.mode === state.topicMode));
+    el.freqMin.value = state.freqMin ?? "";
+    el.freqMax.value = state.freqMax ?? "";
+    el.accMin.value = state.accMin ?? "";
+    el.accMax.value = state.accMax ?? "";
+    el.minCompanies.value = state.minCompanies ?? "";
+    el.ratingMin.value = state.ratingMin ?? "";
+    el.ratingMax.value = state.ratingMax ?? "";
+    el.ratedOnlyCheck.checked = state.ratedOnly;
+    el.hideTagsToggle.checked = state.hideTags;
+    el.pageSizeSelect.value = String(state.pageSize);
+    el.dirTopicSort.value = state.dirTopicSort;
+    el.dirCompSort.value = state.dirCompSort;
+  }
+
+  function clearAllFilters() {
+    state.access = "all";
+    state.status = "all";
+    state.diffs.clear();
+    state.cats.clear();
+    state.win = "all";
+    state.search = "";
+    state.compInclude.clear();
+    state.compMode = "any";
+    state.compSearch = "";
+    state.topicInclude.clear();
+    state.topicExclude.clear();
+    state.topicMode = "any";
+    state.topicSearch = "";
+    state.freqMin = null;
+    state.freqMax = null;
+    state.accMin = null;
+    state.accMax = null;
+    state.minCompanies = null;
+    state.ratingMin = null;
+    state.ratingMax = null;
+    state.ratedOnly = false;
+    state.sortBy = "companies";
+    state.sortDir = "desc";
+    el.companySearch.value = "";
+    el.topicSearch.value = "";
+    syncControlsFromState();
+    recompute(true);
+  }
+
+  // ── Theme ─────────────────────────────────────────────────────
+  function applyTheme(theme) {
+    state.theme = theme === "light" ? "light" : "dark";
+    document.documentElement.setAttribute("data-theme", state.theme);
+    el.themeIconSun.classList.toggle("hidden", state.theme !== "dark");
+    el.themeIconMoon.classList.toggle("hidden", state.theme === "dark");
+    if (initialized) saveUserState();
+  }
+
+  // ── Wire Events ───────────────────────────────────────────────
+  function bindEvents() {
+    // Theme
+    el.themeToggle.onclick = () => {
+      applyTheme(state.theme === "dark" ? "light" : "dark");
+    };
+
+    // Mobile sidebar drawer
+    el.mobileFilterBtn.onclick = () => {
+      el.sidebar.classList.add("open");
+      el.sidebarBackdrop.classList.remove("hidden");
+    };
+    const closeSidebar = () => {
+      el.sidebar.classList.remove("open");
+      el.sidebarBackdrop.classList.add("hidden");
+    };
+    el.closeSidebarBtn.onclick = closeSidebar;
+    el.sidebarBackdrop.onclick = closeSidebar;
+
+    // Access segmented switch
+    el.accessSegment.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-access]");
+      if (!btn) return;
+      state.access = btn.dataset.access;
+      syncControlsFromState();
+      recompute(true);
+    });
+
+    // KPI Paid card quick toggle
+    el.kpiPaidCard.onclick = () => {
+      state.access = state.access === "paid" ? "all" : "paid";
+      syncControlsFromState();
+      recompute(true);
+    };
+
+    // KPI diff bar quick toggle
+    el.kpiDiffBar.addEventListener("click", (e) => {
+      const seg = e.target.closest("[data-diff]");
+      if (!seg) return;
+      const d = Number(seg.dataset.diff);
+      if (state.diffs.has(d)) state.diffs.delete(d);
+      else state.diffs.add(d);
+      recompute(true);
+    });
+
+    // Search
+    el.searchInput.addEventListener(
+      "input",
+      debounce(() => {
+        state.search = el.searchInput.value;
+        recompute(true);
+      }, 120)
+    );
+
+    // Status
+    el.statusFilter.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-status]");
+      if (!btn) return;
+      state.status = btn.dataset.status;
+      syncControlsFromState();
+      recompute(true);
+    });
+
+    // Difficulty
+    el.diffFilter.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-diff]");
+      if (!btn) return;
+      const d = Number(btn.dataset.diff);
+      if (state.diffs.has(d)) state.diffs.delete(d);
+      else state.diffs.add(d);
+      recompute(true);
+    });
+
+    // Time window
+    el.windowFilter.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-win]");
+      if (!btn) return;
+      state.win = btn.dataset.win;
+      syncControlsFromState();
+      recompute(true);
+    });
+
+    // Category
+    el.categoryFilter.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-cat]");
+      if (!btn) return;
+      const ci = Number(btn.dataset.cat);
+      if (state.cats.has(ci)) state.cats.delete(ci);
+      else state.cats.add(ci);
+      recompute(true);
+    });
+
+    // Companies facet
+    el.companyModeSwitch.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-mode]");
+      if (!btn) return;
+      state.compMode = btn.dataset.mode;
+      syncControlsFromState();
+      recompute(true);
+    });
+    el.companySearch.addEventListener("input", () => {
+      state.compSearch = el.companySearch.value;
+      renderCompanyFacet();
+    });
+    el.companyList.addEventListener("click", (e) => {
+      const row = e.target.closest("[data-ci]");
+      if (!row) return;
+      const ci = Number(row.dataset.ci);
+      if (state.compInclude.has(ci)) {
+        state.compInclude.delete(ci);
+      } else {
+        state.compInclude.add(ci);
+        if (state.compInclude.size === 1) {
+          state.sortBy = "freq";
+          state.sortDir = "desc";
+        }
+      }
+      recompute(true);
+    });
+
+    // Topics facet
+    el.topicModeSwitch.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-mode]");
+      if (!btn) return;
+      state.topicMode = btn.dataset.mode;
+      syncControlsFromState();
+      recompute(true);
+    });
+    el.topicSearch.addEventListener("input", () => {
+      state.topicSearch = el.topicSearch.value;
+      renderTopicFacet();
+    });
+    el.topicList.addEventListener("click", (e) => {
+      const exclBtn = e.target.closest("[data-excl-ti]");
+      if (exclBtn) {
+        e.stopPropagation();
+        const ti = Number(exclBtn.dataset.exclTi);
+        state.topicInclude.delete(ti);
+        if (state.topicExclude.has(ti)) state.topicExclude.delete(ti);
+        else state.topicExclude.add(ti);
+        recompute(true);
+        return;
+      }
+      const row = e.target.closest("[data-ti]");
+      if (!row) return;
+      const ti = Number(row.dataset.ti);
+      state.topicExclude.delete(ti);
+      if (state.topicInclude.has(ti)) state.topicInclude.delete(ti);
+      else state.topicInclude.add(ti);
+      recompute(true);
+    });
+
+    // Ranges
+    const bindRange = (input, key) => {
+      input.addEventListener(
+        "input",
+        debounce(() => {
+          state[key] = parseNum(input);
+          recompute(true);
+        }, 160)
+      );
+    };
+    bindRange(el.freqMin, "freqMin");
+    bindRange(el.freqMax, "freqMax");
+    bindRange(el.accMin, "accMin");
+    bindRange(el.accMax, "accMax");
+    bindRange(el.minCompanies, "minCompanies");
+    bindRange(el.ratingMin, "ratingMin");
+    bindRange(el.ratingMax, "ratingMax");
+    el.ratedOnlyCheck.onchange = () => {
+      state.ratedOnly = el.ratedOnlyCheck.checked;
+      recompute(true);
+    };
+
+    // Active filter pill removal
+    el.activePills.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-rm]");
+      if (!btn) return;
+      const key = btn.dataset.rm;
+      if (key === "ALL") {
+        clearAllFilters();
+        return;
+      }
+      if (key === "access") state.access = "all";
+      else if (key === "status") state.status = "all";
+      else if (key === "win") state.win = "all";
+      else if (key === "search") state.search = "";
+      else if (key === "freq") { state.freqMin = null; state.freqMax = null; }
+      else if (key === "acc") { state.accMin = null; state.accMax = null; }
+      else if (key === "mincomp") state.minCompanies = null;
+      else if (key === "rating") { state.ratingMin = null; state.ratingMax = null; state.ratedOnly = false; }
+      else if (key.startsWith("diff:")) state.diffs.delete(Number(key.slice(5)));
+      else if (key.startsWith("cat:")) state.cats.delete(Number(key.slice(4)));
+      else if (key.startsWith("comp:")) state.compInclude.delete(Number(key.slice(5)));
+      else if (key.startsWith("topic:")) state.topicInclude.delete(Number(key.slice(6)));
+      else if (key.startsWith("xtopic:")) state.topicExclude.delete(Number(key.slice(7)));
+      syncControlsFromState();
+      recompute(true);
+    });
+
+    el.clearFiltersBtn.onclick = clearAllFilters;
+    el.emptyResetBtn.onclick = clearAllFilters;
+    el.resetFiltersMenuBtn.onclick = () => {
+      clearAllFilters();
+      showToast("Sticky filters cleared");
+    };
+
+    // View tabs
+    el.viewTabs.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-view]");
+      if (!btn) return;
+      setView(btn.dataset.view);
+    });
+
+    // Hide tags
+    el.hideTagsToggle.onchange = () => {
+      state.hideTags = el.hideTagsToggle.checked;
+      saveUserState();
+      renderProblemViews();
+    };
+
+    // Sort select
+    el.sortSelect.onchange = () => {
+      const [sb, sd] = el.sortSelect.value.split(":");
+      state.sortBy = sb;
+      state.sortDir = sd;
+      recompute(true);
+    };
+
+    // Sortable table column headers
+    document.querySelectorAll(".data-table thead th.sortable").forEach((th) => {
+      th.addEventListener("click", () => {
+        const s = th.dataset.sort;
+        if (state.sortBy === s) {
+          state.sortDir = state.sortDir === "desc" ? "asc" : "desc";
+        } else {
+          state.sortBy = s;
+          state.sortDir = s === "title" || s === "id" || s === "diff" ? "asc" : "desc";
+        }
+        recompute(true);
+      });
+    });
+
+    // Delegated clicks inside table & cards
+    const handleProblemListClick = (e) => {
+      const stBtn = e.target.closest("[data-toggle-status]");
+      if (stBtn) {
+        const slug = stBtn.dataset.toggleStatus;
+        setStatus(slug, getStatus(slug) === "solved" ? "todo" : "solved");
+        recompute(false);
+        return;
+      }
+      const bmBtn = e.target.closest("[data-toggle-bm]");
+      if (bmBtn) {
+        toggleBookmark(bmBtn.dataset.toggleBm);
+        recompute(false);
+        return;
+      }
+      const qComp = e.target.closest("[data-qcomp]");
+      if (qComp) {
+        const ci = Number(qComp.dataset.qcomp);
+        if (!state.compInclude.has(ci)) {
+          state.compInclude.add(ci);
+          if (state.compInclude.size === 1) {
+            state.sortBy = "freq";
+            state.sortDir = "desc";
+          }
+          recompute(true);
+        }
+        return;
+      }
+      const qTopic = e.target.closest("[data-qtopic]");
+      if (qTopic) {
+        const ti = Number(qTopic.dataset.qtopic);
+        state.topicExclude.delete(ti);
+        state.topicInclude.add(ti);
+        recompute(true);
+        return;
+      }
+      const openBtn = e.target.closest("[data-open]");
+      if (openBtn) {
+        openDrawer(openBtn.dataset.open);
+      }
+    };
+    el.tableBody.addEventListener("click", handleProblemListClick);
+    el.cardsGrid.addEventListener("click", handleProblemListClick);
+
+    // Pagination
+    el.pageSizeSelect.onchange = () => {
+      state.pageSize = Number(el.pageSizeSelect.value);
+      state.page = 1;
+      saveUserState();
+      renderProblemViews();
+    };
+    el.prevPageBtn.onclick = () => {
+      if (state.page > 1) {
+        state.page--;
+        renderProblemViews();
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      }
+    };
+    el.nextPageBtn.onclick = () => {
+      state.page++;
+      renderProblemViews();
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    };
+
+    // Directory controls
+    el.dirTopicSearch.addEventListener("input", debounce(() => {
+      state.dirTopicSearch = el.dirTopicSearch.value;
+      renderTopicsDirectory();
+    }, 100));
+    el.dirTopicSort.onchange = () => {
+      state.dirTopicSort = el.dirTopicSort.value;
+      saveUserState();
+      renderTopicsDirectory();
+    };
+    el.dirTopicsBody.addEventListener("click", (e) => {
+      const tr = e.target.closest("[data-dir-topic]");
+      if (!tr) return;
+      state.topicInclude.clear();
+      state.topicExclude.clear();
+      state.topicInclude.add(Number(tr.dataset.dirTopic));
+      setView("table");
+      recompute(true);
+    });
+
+    el.dirCompSearch.addEventListener("input", debounce(() => {
+      state.dirCompSearch = el.dirCompSearch.value;
+      renderCompaniesDirectory();
+    }, 100));
+    el.dirCompSort.onchange = () => {
+      state.dirCompSort = el.dirCompSort.value;
+      saveUserState();
+      renderCompaniesDirectory();
+    };
+    el.dirCompaniesGrid.addEventListener("click", (e) => {
+      const card = e.target.closest("[data-dir-comp]");
+      if (!card) return;
+      state.compInclude.clear();
+      state.compInclude.add(Number(card.dataset.dirComp));
+      state.sortBy = "freq";
+      state.sortDir = "desc";
+      setView("table");
+      recompute(true);
+    });
+
+    // Random unsolved picker
+    el.randomBtn.onclick = () => {
+      const unsolved = filteredProblems.filter((p) => getStatus(p.slug) !== "solved");
+      const pool = unsolved.length ? unsolved : filteredProblems;
+      if (pool.length === 0) {
+        showToast("No problems in current filter");
+        return;
+      }
+      const pick = pool[Math.floor(Math.random() * pool.length)];
+      openDrawer(pick.slug);
+    };
+
+    // Export CSV
+    el.exportCsvBtn.onclick = exportFilteredCsv;
+
+    // Backup menu (Export / Import selections, notes & sticky filters)
+    el.backupMenuBtn.onclick = (e) => {
+      e.stopPropagation();
+      el.backupMenu.classList.toggle("hidden");
+    };
+    document.addEventListener("click", () => el.backupMenu.classList.add("hidden"));
+    el.exportProgressBtn.onclick = () => {
+      const payload = {
+        app: "company-wise-problems",
+        version: 2,
+        exportedAt: new Date().toISOString(),
+        status: userState.status,
+        bookmarks: userState.bookmarks,
+        notes: userState.notes,
+        prefs: buildPrefsSnapshot(),
+      };
+      downloadBlob(
+        JSON.stringify(payload, null, 2),
+        `company-wise-problems-backup-${new Date().toISOString().slice(0, 10)}.json`,
+        "application/json"
+      );
+      showToast("Exported progress, notes & filters");
+    };
+    el.importProgressBtn.onclick = () => el.importFileInput.click();
+    el.importFileInput.onchange = async () => {
+      const file = el.importFileInput.files[0];
+      if (!file) return;
+      try {
+        const parsed = JSON.parse(await file.text());
+        if (!parsed || typeof parsed !== "object") throw new Error("Invalid format");
+        let stCount = 0;
+        let bmCount = 0;
+        let noteCount = 0;
+        if (parsed.status && typeof parsed.status === "object") {
+          Object.entries(parsed.status).forEach(([slug, val]) => {
+            if (val === "solved" || val === "attempted") {
+              userState.status[slug] = val;
+              stCount++;
+            }
+          });
+        }
+        if (parsed.bookmarks && typeof parsed.bookmarks === "object") {
+          Object.entries(parsed.bookmarks).forEach(([slug, val]) => {
+            if (val) {
+              userState.bookmarks[slug] = 1;
+              bmCount++;
+            }
+          });
+        }
+        if (parsed.notes && typeof parsed.notes === "object") {
+          Object.entries(parsed.notes).forEach(([slug, val]) => {
+            if (typeof val === "string" && val.trim()) {
+              userState.notes[slug] = val;
+              noteCount++;
+            }
+          });
+        }
+        const hadPrefs = Boolean(parsed.prefs && typeof parsed.prefs === "object");
+        if (hadPrefs) {
+          applyPrefsObject(parsed.prefs);
+          applyTheme(state.theme);
+          syncControlsFromState();
+        }
+        saveUserState();
+        setView(state.view);
+        recompute(true);
+        showToast(
+          `Imported ${stCount} statuses, ${bmCount} saved, ${noteCount} notes${hadPrefs ? " & filters" : ""}`
+        );
+      } catch {
+        showToast("Invalid JSON backup file");
+      }
+      el.importFileInput.value = "";
+    };
+    el.resetProgressBtn.onclick = () => {
+      if (!confirm("Reset all saved statuses, bookmarks, notes, and sticky filters in this browser?")) return;
+      userState.status = {};
+      userState.bookmarks = {};
+      userState.notes = {};
+      userState.prefs = null;
+      state.hideTags = false;
+      state.pageSize = 50;
+      state.view = "table";
+      state.dirTopicSort = "total:desc";
+      state.dirCompSort = "total:desc";
+      applyTheme("dark");
+      clearAllFilters();
+      setView("table");
+      showToast("All saved data cleared");
+    };
+
+    // Drawer controls
+    el.drawerCloseBtn.onclick = closeDrawer;
+    el.drawerBackdrop.onclick = closeDrawer;
+    el.drawerPrevBtn.onclick = () => stepDrawer(-1);
+    el.drawerNextBtn.onclick = () => stepDrawer(1);
+
+    // Keyboard shortcuts
+    document.addEventListener("keydown", (e) => {
+      const tag = document.activeElement ? document.activeElement.tagName : "";
+      const typing = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+      if (e.key === "Escape") {
+        if (state.drawerSlug) closeDrawer();
+        else if (el.sidebar.classList.contains("open")) closeSidebar();
+        else el.backupMenu.classList.add("hidden");
+      } else if (e.key === "/" && !typing) {
+        e.preventDefault();
+        el.searchInput.focus();
+        el.searchInput.select();
+      } else if (state.drawerSlug && !typing) {
+        if (e.key === "ArrowLeft") stepDrawer(-1);
+        else if (e.key === "ArrowRight") stepDrawer(1);
+      }
+    });
+  }
+
+  // ── Init ──────────────────────────────────────────────────────
+  function init() {
+    const hasHash = Boolean(window.location.hash.replace(/^#/, ""));
+    if (userState.prefs) {
+      if (hasHash) {
+        // Keep personal display prefs while letting shared URL hash dictate filters/sort/view
+        if (userState.prefs.theme === "dark" || userState.prefs.theme === "light") state.theme = userState.prefs.theme;
+        if (typeof userState.prefs.hideTags === "boolean") state.hideTags = userState.prefs.hideTags;
+        if (VALID_PAGE_SIZES.includes(Number(userState.prefs.pageSize))) {
+          state.pageSize = Number(userState.prefs.pageSize);
+        }
+        if (typeof userState.prefs.dirTopicSort === "string" && userState.prefs.dirTopicSort.includes(":")) {
+          state.dirTopicSort = userState.prefs.dirTopicSort;
+        }
+        if (typeof userState.prefs.dirCompSort === "string" && userState.prefs.dirCompSort.includes(":")) {
+          state.dirCompSort = userState.prefs.dirCompSort;
+        }
+      } else {
+        applyPrefsObject(userState.prefs);
+      }
+    }
+    if (hasHash) {
+      restoreFromUrlHash();
+    }
+    applyTheme(state.theme);
+
+    el.segCountAll.textContent = DATA.meta.totalProblems.toLocaleString();
+    el.segCountPaid.textContent = DATA.meta.paidOnlyCount.toLocaleString();
+    el.segCountFree.textContent = DATA.meta.freeCount.toLocaleString();
+    const updatedTxt = DATA.meta.updated ? `Updated ${DATA.meta.updated}` : "Company-wise";
+    el.datasetMeta.textContent = `${updatedTxt} · ${DATA.meta.totalCompanies} companies · ${DATA.meta.totalTopics} topics`;
+
+    syncControlsFromState();
+    bindEvents();
+    initialized = true;
+    recompute(true);
+    setView(state.view);
+  }
+
+  init();
+})();

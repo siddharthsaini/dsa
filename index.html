@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Company-wise Problems</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Sticky Top Header -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <button id="mobileFilterBtn" class="icon-btn mobile-only" title="Toggle filters" aria-label="Toggle filters">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="6" x2="20" y2="6"/><line x1="7" y1="12" x2="17" y2="12"/><line x1="10" y1="18" x2="14" y2="18"/></svg>
+        </button>
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 2 2.4 7.4h7.6l-6.2 4.5 2.4 7.4-6.2-4.5-6.2 4.5 2.4-7.4-6.2-4.5h7.6z"/></svg>
+          </div>
+          <div class="brand-text">
+            <h1>Company-wise Problems</h1>
+            <span id="datasetMeta" class="brand-meta">Loading dataset…</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="topbar-center">
+        <div class="segmented" id="accessSegment" role="tablist" aria-label="Access type">
+          <button class="seg-btn active" data-access="all" role="tab" aria-selected="true">
+            All <span id="segCountAll" class="seg-count">—</span>
+          </button>
+          <button class="seg-btn" data-access="paid" role="tab" aria-selected="false">
+            <svg class="crown-ico" width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M17 11V7a5 5 0 0 0-10 0v4H5a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7a2 2 0 0 0-2-2h-2zm-8-4a3 3 0 0 1 6 0v4H9V7z"/></svg>
+            Paid-Only <span id="segCountPaid" class="seg-count">—</span>
+          </button>
+          <button class="seg-btn" data-access="free" role="tab" aria-selected="false">
+            Free <span id="segCountFree" class="seg-count">—</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <div class="progress-chip" id="headerProgress" title="Overall solved progress">
+          <div class="progress-mini-bar"><div id="headerProgressFill" class="progress-mini-fill"></div></div>
+          <span id="headerProgressText">0 / 0</span>
+        </div>
+        <button id="randomBtn" class="btn btn-ghost" title="Pick a random unsolved problem from current filter">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/></svg>
+          <span class="btn-label">Random</span>
+        </button>
+        <button id="exportCsvBtn" class="btn btn-ghost" title="Export currently filtered problems as CSV">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          <span class="btn-label">CSV</span>
+        </button>
+        <div class="menu-wrap">
+          <button id="backupMenuBtn" class="icon-btn" title="Progress backup &amp; settings" aria-label="More options">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1"/><circle cx="12" cy="5" r="1"/><circle cx="12" cy="19" r="1"/></svg>
+          </button>
+          <div id="backupMenu" class="popover-menu hidden" role="menu">
+            <button id="exportProgressBtn" class="menu-item" role="menuitem">Export Data JSON</button>
+            <button id="importProgressBtn" class="menu-item" role="menuitem">Import Data JSON</button>
+            <div class="menu-sep"></div>
+            <button id="resetFiltersMenuBtn" class="menu-item" role="menuitem">Reset Sticky Filters</button>
+            <button id="resetProgressBtn" class="menu-item danger" role="menuitem">Reset All Saved Data</button>
+          </div>
+          <input id="importFileInput" type="file" accept=".json,application/json" hidden>
+        </div>
+        <button id="themeToggle" class="icon-btn" title="Toggle dark/light theme" aria-label="Toggle theme">
+          <svg id="themeIconSun" class="hidden" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
+          <svg id="themeIconMoon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Body -->
+    <div class="workspace">
+      <div id="sidebarBackdrop" class="backdrop hidden"></div>
+
+      <!-- Filter Sidebar -->
+      <aside id="sidebar" class="sidebar" aria-label="Problem filters">
+        <div class="sidebar-header">
+          <span class="sidebar-title">Filters</span>
+          <div class="sidebar-header-actions">
+            <button id="clearFiltersBtn" class="link-btn hidden">Clear all</button>
+            <button id="closeSidebarBtn" class="icon-btn mobile-only" aria-label="Close filters">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="sidebar-scroll">
+          <!-- Search -->
+          <div class="filter-group">
+            <div class="search-box">
+              <svg class="search-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              <input id="searchInput" type="search" placeholder="Search #id, title, tag, co…" autocomplete="off" spellcheck="false">
+              <kbd class="kbd-hint">/</kbd>
+            </div>
+          </div>
+
+          <!-- Status -->
+          <div class="filter-group">
+            <div class="filter-label">Status</div>
+            <div class="chip-grid" id="statusFilter">
+              <button class="chip active" data-status="all">All</button>
+              <button class="chip" data-status="todo">Todo</button>
+              <button class="chip" data-status="attempted">Attempted</button>
+              <button class="chip" data-status="solved">Solved</button>
+              <button class="chip" data-status="bookmarked">★ Saved</button>
+            </div>
+          </div>
+
+          <!-- Difficulty -->
+          <div class="filter-group">
+            <div class="filter-label">Difficulty</div>
+            <div class="diff-toggles" id="diffFilter">
+              <button class="diff-btn easy" data-diff="0">Easy <span class="cnt" data-cnt="0">0</span></button>
+              <button class="diff-btn medium" data-diff="1">Med <span class="cnt" data-cnt="1">0</span></button>
+              <button class="diff-btn hard" data-diff="2">Hard <span class="cnt" data-cnt="2">0</span></button>
+            </div>
+          </div>
+
+          <!-- Time Window -->
+          <div class="filter-group">
+            <div class="filter-label">
+              <span>Time Window</span>
+              <span class="filter-sub">freq &amp; scope</span>
+            </div>
+            <div class="window-grid" id="windowFilter">
+              <button class="chip active" data-win="all">All Time</button>
+              <button class="chip" data-win="30d">30 Days</button>
+              <button class="chip" data-win="3m">3 Months</button>
+              <button class="chip" data-win="6m">6 Months</button>
+              <button class="chip" data-win="gt6m">&gt; 6 Months</button>
+            </div>
+          </div>
+
+          <!-- Category -->
+          <div class="filter-group">
+            <div class="filter-label">Category</div>
+            <div class="chip-grid" id="categoryFilter"></div>
+          </div>
+
+          <!-- Companies -->
+          <div class="filter-group">
+            <div class="filter-label">
+              <span>Companies <span id="companySelCount" class="badge-mini hidden">0</span></span>
+              <div class="mode-switch" id="companyModeSwitch" title="Match ANY or ALL selected companies">
+                <button class="mode-btn active" data-mode="any">ANY</button>
+                <button class="mode-btn" data-mode="all">ALL</button>
+              </div>
+            </div>
+            <div class="mini-search">
+              <input id="companySearch" type="search" placeholder="Filter 470 companies…" autocomplete="off" spellcheck="false">
+            </div>
+            <div id="companyList" class="facet-list" role="group" aria-label="Company filters"></div>
+          </div>
+
+          <!-- Topics / Tags -->
+          <div class="filter-group">
+            <div class="filter-label">
+              <span>Topics &amp; Tags <span id="topicSelCount" class="badge-mini hidden">0</span></span>
+              <div class="mode-switch" id="topicModeSwitch" title="Match ANY or ALL selected topics">
+                <button class="mode-btn active" data-mode="any">ANY</button>
+                <button class="mode-btn" data-mode="all">ALL</button>
+              </div>
+            </div>
+            <div class="mini-search">
+              <input id="topicSearch" type="search" placeholder="Filter 174 topics… (− excludes)" autocomplete="off" spellcheck="false">
+            </div>
+            <div id="topicList" class="facet-list" role="group" aria-label="Topic filters"></div>
+          </div>
+
+          <!-- Numeric Ranges -->
+          <details class="filter-group filter-details" open>
+            <summary class="filter-label clickable">Ranges &amp; Thresholds</summary>
+            <div class="range-grid">
+              <label class="range-row">
+                <span>Frequency</span>
+                <div class="range-inputs">
+                  <input id="freqMin" type="number" min="0" max="100" step="5" placeholder="Min">
+                  <span class="dash">–</span>
+                  <input id="freqMax" type="number" min="0" max="100" step="5" placeholder="Max">
+                </div>
+              </label>
+              <label class="range-row">
+                <span>Acceptance %</span>
+                <div class="range-inputs">
+                  <input id="accMin" type="number" min="0" max="100" step="5" placeholder="Min">
+                  <span class="dash">–</span>
+                  <input id="accMax" type="number" min="0" max="100" step="5" placeholder="Max">
+                </div>
+              </label>
+              <label class="range-row">
+                <span>Min Companies</span>
+                <div class="range-inputs single">
+                  <input id="minCompanies" type="number" min="0" max="200" step="1" placeholder="e.g. 5">
+                </div>
+              </label>
+              <label class="range-row">
+                <span>Contest Rating</span>
+                <div class="range-inputs">
+                  <input id="ratingMin" type="number" min="1000" max="3500" step="50" placeholder="Min">
+                  <span class="dash">–</span>
+                  <input id="ratingMax" type="number" min="1000" max="3500" step="50" placeholder="Max">
+                </div>
+              </label>
+              <label class="checkbox-row">
+                <input id="ratedOnlyCheck" type="checkbox">
+                <span>Only problems with contest rating</span>
+              </label>
+            </div>
+          </details>
+        </div>
+      </aside>
+
+      <!-- Main Content Area -->
+      <main class="main-panel">
+        <!-- Live KPI Strip -->
+        <section class="kpi-strip" aria-label="Filtered dataset summary">
+          <div class="kpi-card">
+            <div class="kpi-label">Matching Problems</div>
+            <div class="kpi-value-row">
+              <span id="kpiTotal" class="kpi-value">0</span>
+              <span id="kpiTotalSub" class="kpi-sub">of 0</span>
+            </div>
+          </div>
+
+          <div class="kpi-card">
+            <div class="kpi-label">Difficulty Split</div>
+            <div class="kpi-diff-bar" id="kpiDiffBar" aria-label="Difficulty distribution">
+              <button class="seg easy" data-diff="0" title="Toggle Easy filter"></button>
+              <button class="seg medium" data-diff="1" title="Toggle Medium filter"></button>
+              <button class="seg hard" data-diff="2" title="Toggle Hard filter"></button>
+            </div>
+            <div class="kpi-diff-legend">
+              <span class="leg easy">E <b id="kpiEasy">0</b></span>
+              <span class="leg medium">M <b id="kpiMed">0</b></span>
+              <span class="leg hard">H <b id="kpiHard">0</b></span>
+            </div>
+          </div>
+
+          <div class="kpi-card clickable-card" id="kpiPaidCard" title="Click to toggle Paid-Only filter">
+            <div class="kpi-label">Paid-Only (Locked)</div>
+            <div class="kpi-value-row">
+              <span id="kpiPaid" class="kpi-value gold">0</span>
+              <span id="kpiPaidSub" class="kpi-sub">0%</span>
+            </div>
+          </div>
+
+          <div class="kpi-card">
+            <div class="kpi-label">Solved in Filter</div>
+            <div class="kpi-value-row">
+              <span id="kpiSolved" class="kpi-value accent">0</span>
+              <span id="kpiSolvedSub" class="kpi-sub">0%</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- Active Filter Pills -->
+        <div id="activePills" class="active-pills hidden" aria-label="Active filters"></div>
+
+        <!-- View & Sort Toolbar -->
+        <div class="toolbar">
+          <div class="view-tabs" id="viewTabs" role="tablist" aria-label="View mode">
+            <button class="tab-btn active" data-view="table" role="tab" aria-selected="true">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="3" y1="15" x2="21" y2="15"/><line x1="9" y1="9" x2="9" y2="21"/></svg>
+              Table
+            </button>
+            <button class="tab-btn" data-view="cards" role="tab" aria-selected="false">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>
+              Cards
+            </button>
+            <button class="tab-btn" data-view="topics" role="tab" aria-selected="false">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>
+              Topics
+            </button>
+            <button class="tab-btn" data-view="companies" role="tab" aria-selected="false">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="2" width="16" height="20" rx="2"/><line x1="9" y1="22" x2="9" y2="18"/><line x1="15" y1="22" x2="15" y2="18"/><line x1="9" y1="6" x2="9.01" y2="6"/><line x1="15" y1="6" x2="15.01" y2="6"/><line x1="9" y1="10" x2="9.01" y2="10"/><line x1="15" y1="10" x2="15.01" y2="10"/><line x1="9" y1="14" x2="9.01" y2="14"/><line x1="15" y1="14" x2="15.01" y2="14"/></svg>
+              Companies
+            </button>
+          </div>
+
+          <div class="toolbar-right" id="problemToolbarControls">
+            <label class="toggle-chip" title="Hide topic tags while practicing to avoid spoilers">
+              <input id="hideTagsToggle" type="checkbox">
+              <span>Hide tags</span>
+            </label>
+            <div class="sort-control">
+              <label for="sortSelect" class="sr-only">Sort by</label>
+              <select id="sortSelect">
+                <option value="companies:desc">Most Companies</option>
+                <option value="freq:desc">Frequency (High → Low)</option>
+                <option value="freq:asc">Frequency (Low → High)</option>
+                <option value="id:asc">Problem # (Asc)</option>
+                <option value="id:desc">Problem # (Desc)</option>
+                <option value="title:asc">Title (A → Z)</option>
+                <option value="diff:asc">Difficulty (Easy → Hard)</option>
+                <option value="diff:desc">Difficulty (Hard → Easy)</option>
+                <option value="rating:desc">Contest Rating (High → Low)</option>
+                <option value="rating:asc">Contest Rating (Low → High)</option>
+                <option value="acc:desc">Acceptance (High → Low)</option>
+                <option value="acc:asc">Acceptance (Low → High)</option>
+              </select>
+            </div>
+            <span id="resultSummary" class="result-summary">0 results</span>
+          </div>
+        </div>
+
+        <!-- TABLE VIEW -->
+        <section id="tableView" class="view-pane">
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th class="col-status" title="Solved status">✓</th>
+                  <th class="col-star" title="Bookmark">★</th>
+                  <th class="col-id sortable" data-sort="id"># <span class="sort-arrow"></span></th>
+                  <th class="col-title sortable" data-sort="title">Problem &amp; Topics <span class="sort-arrow"></span></th>
+                  <th class="col-diff sortable" data-sort="diff">Difficulty <span class="sort-arrow"></span></th>
+                  <th class="col-rating sortable" data-sort="rating" title="Zerotrac contest Elo rating">Rating <span class="sort-arrow"></span></th>
+                  <th class="col-acc sortable" data-sort="acc">Accept <span class="sort-arrow"></span></th>
+                  <th class="col-freq sortable" data-sort="freq" id="freqColHeader">Freq <span class="sort-arrow"></span></th>
+                  <th class="col-comps sortable" data-sort="companies">Companies <span class="sort-arrow"></span></th>
+                  <th class="col-act" aria-label="Details"></th>
+                </tr>
+              </thead>
+              <tbody id="tableBody"></tbody>
+            </table>
+          </div>
+          <div id="emptyState" class="empty-state hidden">
+            <div class="empty-title">No problems match these filters</div>
+            <p class="empty-sub">Try loosening the search query, switching time window to All Time, or clearing selected tags/companies.</p>
+            <button id="emptyResetBtn" class="btn btn-primary">Reset Filters</button>
+          </div>
+        </section>
+
+        <!-- CARDS VIEW -->
+        <section id="cardsView" class="view-pane hidden">
+          <div id="cardsGrid" class="cards-grid"></div>
+        </section>
+
+        <!-- Pagination (shared by Table & Cards) -->
+        <div id="paginationBar" class="pagination-bar">
+          <div class="page-size-wrap">
+            <span>Rows</span>
+            <select id="pageSizeSelect" aria-label="Rows per page">
+              <option value="25">25</option>
+              <option value="50" selected>50</option>
+              <option value="100">100</option>
+              <option value="200">200</option>
+            </select>
+          </div>
+          <div class="page-controls">
+            <button id="prevPageBtn" class="btn btn-ghost btn-sm">← Prev</button>
+            <span id="pageInfo" class="page-info">Page 1 / 1</span>
+            <button id="nextPageBtn" class="btn btn-ghost btn-sm">Next →</button>
+          </div>
+        </div>
+
+        <!-- TOPICS EXPLORER VIEW -->
+        <section id="topicsView" class="view-pane hidden">
+          <div class="dir-toolbar">
+            <input id="dirTopicSearch" type="search" class="dir-search" placeholder="Search all 174 topics &amp; algorithm tags…" autocomplete="off">
+            <select id="dirTopicSort" class="dir-select" aria-label="Sort topics">
+              <option value="total:desc">Most Problems</option>
+              <option value="paid:desc">Most Paid-Only</option>
+              <option value="solved:desc">Highest Solved %</option>
+              <option value="rating:desc">Highest Avg Rating</option>
+              <option value="name:asc">Name (A → Z)</option>
+            </select>
+            <span class="dir-hint">Click any topic to filter problems</span>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table dir-table">
+              <thead>
+                <tr>
+                  <th>Topic / Tag</th>
+                  <th class="num">Total</th>
+                  <th class="num">Paid-Only</th>
+                  <th>Difficulty Mix</th>
+                  <th class="num">Avg Rating</th>
+                  <th>Solved</th>
+                </tr>
+              </thead>
+              <tbody id="dirTopicsBody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- COMPANIES EXPLORER VIEW -->
+        <section id="companiesView" class="view-pane hidden">
+          <div class="dir-toolbar">
+            <input id="dirCompSearch" type="search" class="dir-search" placeholder="Search all 470 companies…" autocomplete="off">
+            <select id="dirCompSort" class="dir-select" aria-label="Sort companies">
+              <option value="total:desc">Most Problems (All)</option>
+              <option value="30d:desc">Most Recent (30 Days)</option>
+              <option value="3m:desc">Most Recent (3 Months)</option>
+              <option value="6m:desc">Most Recent (6 Months)</option>
+              <option value="paid:desc">Most Paid-Only</option>
+              <option value="solved:desc">Highest Solved %</option>
+              <option value="name:asc">Name (A → Z)</option>
+            </select>
+            <span class="dir-hint">Click any company to drill in</span>
+          </div>
+          <div id="dirCompaniesGrid" class="dir-grid"></div>
+        </section>
+
+        <footer class="app-footer">
+          <span>Data: <a href="https://github.com/liquidslr/leetcode-company-wise-problems" target="_blank" rel="noopener noreferrer">liquidslr/leetcode-company-wise-problems</a></span>
+          <span class="dot">·</span>
+          <span>IDs, paid-only flags, categories, solutions &amp; ratings enriched via <a href="https://github.com/doocs/leetcode" target="_blank" rel="noopener noreferrer">doocs/leetcode</a></span>
+          <span class="dot">·</span>
+          <span>Selections, notes &amp; filters saved locally in your browser</span>
+        </footer>
+      </main>
+    </div>
+  </div>
+
+  <!-- Problem Detail Slide-over Drawer -->
+  <div id="drawerBackdrop" class="backdrop hidden"></div>
+  <aside id="detailDrawer" class="detail-drawer hidden" aria-label="Problem details">
+    <div class="drawer-header">
+      <div class="drawer-nav">
+        <button id="drawerPrevBtn" class="icon-btn" title="Previous problem (←)" aria-label="Previous problem">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 18 9 12 15 6"/></svg>
+        </button>
+        <button id="drawerNextBtn" class="icon-btn" title="Next problem (→)" aria-label="Next problem">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
+        </button>
+      </div>
+      <button id="drawerCloseBtn" class="icon-btn" title="Close (Esc)" aria-label="Close details">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+    <div id="drawerContent" class="drawer-body"></div>
+  </aside>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script src="data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

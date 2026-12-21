@@ -1,0 +1,121 @@
+name: Update Data & Deploy Pages
+
+on:
+  schedule:
+    # Check upstream sources daily at 03:17 UTC
+    - cron: "17 3 * * *"
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages-and-data
+  cancel-in-progress: false
+
+jobs:
+  update-data:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.check.outputs.changed }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 1
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Fetch upstream data sources
+        run: |
+          set -euo pipefail
+          git clone --depth 1 https://github.com/liquidslr/leetcode-company-wise-problems.git "$RUNNER_TEMP/company-repo"
+          curl -fSL --retry 3 --retry-delay 5 \
+            -o "$RUNNER_TEMP/result.json" \
+            https://raw.githubusercontent.com/doocs/leetcode/main/solution/result.json
+          curl -fSL --retry 3 --retry-delay 5 \
+            -o "$RUNNER_TEMP/rating.json" \
+            https://raw.githubusercontent.com/doocs/leetcode/main/solution/rating.json
+
+      - name: Rebuild and validate data.js
+        run: |
+          set -euo pipefail
+          python3 scripts/build_data.py \
+            --repo "$RUNNER_TEMP/company-repo" \
+            --doocs-result "$RUNNER_TEMP/result.json" \
+            --doocs-rating "$RUNNER_TEMP/rating.json" \
+            --out "$RUNNER_TEMP/data.js"
+          python3 - "$RUNNER_TEMP/data.js" <<'PY'
+          import json, sys
+          raw = open(sys.argv[1], encoding="utf-8").read()
+          prefix = "window.LC_DATA = "
+          payload = json.loads(raw[raw.index(prefix) + len(prefix):].rstrip().rstrip(";"))
+          probs = payload["problems"]
+          comps = payload["companies"]
+          assert len(probs) >= 1000, f"Unexpectedly low problem count: {len(probs)}"
+          assert len(comps) >= 100, f"Unexpectedly low company count: {len(comps)}"
+          assert all(0 <= p[3] <= 2 and 0 <= p[4] <= 100 for p in probs)
+          print(f"Validated {len(probs)} problems across {len(comps)} companies.")
+          PY
+
+      - name: Commit updated data.js if changed
+        id: check
+        run: |
+          set -euo pipefail
+          if [ -f data.js ] && cmp -s data.js "$RUNNER_TEMP/data.js"; then
+            echo "No upstream changes detected."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          cp "$RUNNER_TEMP/data.js" data.js
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data.js
+          git commit -m "chore: update company-wise data [skip ci]"
+          git push origin main
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    needs: [update-data]
+    if: >-
+      always() &&
+      needs.update-data.result != 'failure' &&
+      needs.update-data.result != 'cancelled' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || needs.update-data.outputs.changed == 'true')
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 1
+
+      - name: Prepare static site artifact
+        run: |
+          set -euo pipefail
+          mkdir -p _site
+          cp index.html styles.css app.js data.js .nojekyll _site/
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
