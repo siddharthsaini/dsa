@@ -612,7 +612,7 @@ button { cursor: pointer; background: none; border: none; padding: 0; }
   background: var(--bg-card);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  padding: 11px 12px;
+  padding: 11px 14px;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -621,25 +621,12 @@ button { cursor: pointer; background: none; border: none; padding: 0; }
 .clickable-card:hover { border-color: rgba(234, 179, 8, 0.5); }
 .kpi-label { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted); }
 .kpi-value-row { display: flex; align-items: baseline; gap: 7px; }
-.kpi-value-split { align-items: center; justify-content: space-between; gap: 6px; }
-.kpi-value-group { display: flex; align-items: baseline; gap: 5px; min-width: 0; white-space: nowrap; }
-.kpi-value-split .kpi-value { font-size: 20px; }
-.kpi-value-split .kpi-sub { font-size: 10.5px; white-space: nowrap; }
+.kpi-value-split { align-items: flex-end; justify-content: space-between; gap: 8px; }
+.kpi-value-group { display: flex; align-items: baseline; gap: 7px; min-width: 0; white-space: nowrap; }
 .kpi-plan-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 26px;
-  padding: 0 8px;
-  border-radius: 7px;
-  border: 1px solid var(--border);
-  background: var(--bg-input);
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--text-2);
-  white-space: nowrap;
   flex-shrink: 0;
-  transition: all 0.14s ease;
+  white-space: nowrap;
+  margin-bottom: 1px;
 }
 .kpi-plan-btn:hover:not(:disabled) {
   background: var(--accent-soft);
