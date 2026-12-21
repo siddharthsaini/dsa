@@ -5,6 +5,12 @@ A fast, static web interface to search, filter, sort, and track **company-tagged
 - Problem lists & frequencies sourced from [liquidslr/leetcode-company-wise-problems](https://github.com/liquidslr/leetcode-company-wise-problems).
 - Problem IDs, paid-only flags, categories, community solution links, and contest ratings enriched via [doocs/leetcode](https://github.com/doocs/leetcode).
 
+## Screenshots
+
+| Dark Mode | Light Mode |
+| --- | --- |
+| ![problemManager Dark Mode](assets/screenshot-dark.png) | ![problemManager Light Mode](assets/screenshot-light.png) |
+
 ## Features
 
 - **Access toggle**: switch between **All**, **Paid-Only (Locked)**, and **Free** problems.
