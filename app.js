@@ -302,6 +302,7 @@
     ratingMax: null,
     ratedOnly: false,
     hideTags: false,
+    zenMode: false,
     sortBy: "companies",
     sortDir: "desc",
     view: "table", // table | cards | patterns | topics | companies
@@ -349,6 +350,7 @@
       ratingMax: state.ratingMax,
       ratedOnly: state.ratedOnly,
       hideTags: state.hideTags,
+      zenMode: state.zenMode,
       sortBy: state.sortBy,
       sortDir: state.sortDir,
       view: state.view,
@@ -409,6 +411,7 @@
     state.ratingMax = sanitizeNullableNum(prefs.ratingMax);
     if (typeof prefs.ratedOnly === "boolean") state.ratedOnly = prefs.ratedOnly;
     if (typeof prefs.hideTags === "boolean") state.hideTags = prefs.hideTags;
+    if (typeof prefs.zenMode === "boolean") state.zenMode = prefs.zenMode;
     if (VALID_SORTS.includes(prefs.sortBy)) state.sortBy = prefs.sortBy;
     if (prefs.sortDir === "asc" || prefs.sortDir === "desc") state.sortDir = prefs.sortDir;
     if (VALID_VIEWS.includes(prefs.view)) state.view = prefs.view;
@@ -495,6 +498,8 @@
     headerProgressText: $("headerProgressText"),
     randomBtn: $("randomBtn"),
     exportCsvBtn: $("exportCsvBtn"),
+    zenModeBtn: $("zenModeBtn"),
+    zenModeLabel: $("zenModeLabel"),
     backupMenuBtn: $("backupMenuBtn"),
     backupMenu: $("backupMenu"),
     exportProgressBtn: $("exportProgressBtn"),
@@ -1937,12 +1942,32 @@
     recompute(true);
   }
 
-  // ── Theme ─────────────────────────────────────────────────────
+  // ── Theme & Zen Mode ──────────────────────────────────────────
   function applyTheme(theme) {
     state.theme = theme === "light" ? "light" : "dark";
     document.documentElement.setAttribute("data-theme", state.theme);
     el.themeIconSun.classList.toggle("hidden", state.theme !== "dark");
     el.themeIconMoon.classList.toggle("hidden", state.theme === "dark");
+    if (initialized) saveUserState();
+  }
+
+  function applyZenMode(enabled) {
+    state.zenMode = Boolean(enabled);
+    document.documentElement.classList.toggle("zen-mode", state.zenMode);
+    el.zenModeBtn.classList.toggle("zen-active", state.zenMode);
+    el.zenModeBtn.setAttribute("aria-pressed", String(state.zenMode));
+    el.zenModeLabel.textContent = state.zenMode ? "Exit Zen" : "Zen";
+    el.zenModeBtn.title = state.zenMode
+      ? "Exit Zen mode (Esc or Z)"
+      : "Zen mode — focus on filtered problems (Z)";
+    if (state.zenMode) {
+      el.backupMenu.classList.add("hidden");
+      el.sidebar.classList.remove("open");
+      el.sidebarBackdrop.classList.add("hidden");
+      if (state.view !== "table" && state.view !== "cards") {
+        setView("table");
+      }
+    }
     if (initialized) saveUserState();
   }
 
@@ -2381,8 +2406,11 @@
       openDrawer(pick.slug);
     };
 
-    // Export CSV
+    // Export CSV & Zen Mode
     el.exportCsvBtn.onclick = exportFilteredCsv;
+    el.zenModeBtn.onclick = () => {
+      applyZenMode(!state.zenMode);
+    };
 
     // Backup menu (Export / Import selections, notes & sticky filters)
     el.backupMenuBtn.onclick = (e) => {
@@ -2445,6 +2473,7 @@
         if (hadPrefs) {
           applyPrefsObject(parsed.prefs);
           applyTheme(state.theme);
+          applyZenMode(state.zenMode);
           syncControlsFromState();
         }
         saveUserState();
@@ -2477,6 +2506,7 @@
       state.dirTopicSort = "total:desc";
       state.dirCompSort = "total:desc";
       applyTheme("dark");
+      applyZenMode(false);
       clearAllFilters();
       setView("table");
       showToast("All saved data cleared");
@@ -2495,8 +2525,11 @@
       if (e.key === "Escape") {
         if (state.drawerSlug) closeDrawer();
         else if (el.sidebar.classList.contains("open")) closeSidebar();
-        else el.backupMenu.classList.add("hidden");
-      } else if (e.key === "/" && !typing) {
+        else if (!el.backupMenu.classList.contains("hidden")) el.backupMenu.classList.add("hidden");
+        else if (state.zenMode) applyZenMode(false);
+      } else if ((e.key === "z" || e.key === "Z") && !typing && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        applyZenMode(!state.zenMode);
+      } else if (e.key === "/" && !typing && !state.zenMode) {
         e.preventDefault();
         el.searchInput.focus();
         el.searchInput.select();
@@ -2518,6 +2551,7 @@
         // Keep personal display prefs while letting shared URL hash dictate filters/sort/view
         if (userState.prefs.theme === "dark" || userState.prefs.theme === "light") state.theme = userState.prefs.theme;
         if (typeof userState.prefs.hideTags === "boolean") state.hideTags = userState.prefs.hideTags;
+        if (typeof userState.prefs.zenMode === "boolean") state.zenMode = userState.prefs.zenMode;
         if (VALID_PAGE_SIZES.includes(Number(userState.prefs.pageSize))) {
           state.pageSize = Number(userState.prefs.pageSize);
         }
@@ -2541,6 +2575,7 @@
       restoreFromUrlHash();
     }
     applyTheme(state.theme);
+    applyZenMode(state.zenMode);
 
     el.segCountAll.textContent = DATA.meta.totalProblems.toLocaleString();
     el.segCountPaid.textContent = DATA.meta.paidOnlyCount.toLocaleString();

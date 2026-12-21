@@ -1137,6 +1137,50 @@ button { cursor: pointer; background: none; border: none; padding: 0; }
   z-index: 120;
 }
 
+/* ── Zen Mode ────────────────────────────────────────────────── */
+.btn.zen-active {
+  background: var(--accent-soft);
+  border-color: rgba(99, 102, 241, 0.5);
+  color: var(--accent);
+}
+html.zen-mode .topbar-center,
+html.zen-mode .brand-meta,
+html.zen-mode #mobileFilterBtn,
+html.zen-mode #randomBtn,
+html.zen-mode #exportCsvBtn,
+html.zen-mode .menu-wrap,
+html.zen-mode .sidebar,
+html.zen-mode .kpi-strip,
+html.zen-mode .active-pills,
+html.zen-mode .view-tabs,
+html.zen-mode .sort-control,
+html.zen-mode .app-footer,
+html.zen-mode .col-rating,
+html.zen-mode .col-acc,
+html.zen-mode .col-freq,
+html.zen-mode .col-comps {
+  display: none !important;
+}
+html.zen-mode .topbar {
+  background: transparent;
+  border-bottom-color: var(--border);
+}
+html.zen-mode .main-panel {
+  max-width: 980px;
+  width: 100%;
+  margin: 0 auto;
+  padding: 22px 24px 40px;
+}
+html.zen-mode .toolbar {
+  justify-content: flex-end;
+}
+html.zen-mode .data-table td {
+  padding: 12px 10px;
+}
+html.zen-mode .problem-link {
+  font-size: 14px;
+}
+
 /* ── Responsive ──────────────────────────────────────────────── */
 @media (max-width: 1120px) {
   .kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
