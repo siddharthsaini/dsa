@@ -1,4 +1,4 @@
-# Company-wise Problems
+# problemManager
 
 A fast, static web interface to search, filter, sort, and track **company-tagged DSA problems** across hundreds of companies and topics — live at [www.siddharthsaini.com/dsa](https://www.siddharthsaini.com/dsa/).
 

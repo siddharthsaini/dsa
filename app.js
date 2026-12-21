@@ -1,4 +1,4 @@
-/* Company-wise Problems — Client-side interactive interface */
+/* problemManager — Client-side interactive interface */
 (function () {
   "use strict";
 
@@ -9,7 +9,8 @@
     return;
   }
 
-  const STORAGE_KEY = "company_wise_problems_state_v2";
+  const STORAGE_KEY = "problem_manager_state_v2";
+  const LEGACY_STORAGE_KEY = "company_wise_problems_state_v2";
   const WIN_INDEX = { all: 0, "30d": 1, "3m": 2, "6m": 3, gt6m: 4 };
   const WIN_LABELS = {
     all: "All Time",
@@ -426,7 +427,8 @@
 
   function loadUserState() {
     try {
-      const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}");
+      const raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(LEGACY_STORAGE_KEY) || "{}";
+      const parsed = JSON.parse(raw);
       return {
         status: parsed.status && typeof parsed.status === "object" ? parsed.status : {},
         bookmarks: parsed.bookmarks && typeof parsed.bookmarks === "object" ? parsed.bookmarks : {},
@@ -1765,7 +1767,7 @@
           .join(",")
       );
     });
-    downloadBlob(lines.join("\n"), `company-wise-problems-${state.access}-${state.win}.csv`, "text/csv;charset=utf-8");
+    downloadBlob(lines.join("\n"), `problemManager-${state.access}-${state.win}.csv`, "text/csv;charset=utf-8");
     showToast(`Exported ${filteredProblems.length.toLocaleString()} problems to CSV`);
   }
 
@@ -2388,7 +2390,7 @@
     document.addEventListener("click", () => el.backupMenu.classList.add("hidden"));
     el.exportProgressBtn.onclick = () => {
       const payload = {
-        app: "company-wise-problems",
+        app: "problemManager",
         version: 2,
         exportedAt: new Date().toISOString(),
         status: userState.status,
@@ -2398,7 +2400,7 @@
       };
       downloadBlob(
         JSON.stringify(payload, null, 2),
-        `company-wise-problems-backup-${new Date().toISOString().slice(0, 10)}.json`,
+        `problemManager-backup-${new Date().toISOString().slice(0, 10)}.json`,
         "application/json"
       );
       showToast("Exported progress, notes & filters");
@@ -2460,6 +2462,11 @@
       userState.bookmarks = {};
       userState.notes = {};
       userState.prefs = null;
+      try {
+        localStorage.removeItem(LEGACY_STORAGE_KEY);
+      } catch {
+        /* ignore */
+      }
       state.hideTags = false;
       state.pageSize = 50;
       state.view = "table";
@@ -2533,7 +2540,7 @@
     el.segCountAll.textContent = DATA.meta.totalProblems.toLocaleString();
     el.segCountPaid.textContent = DATA.meta.paidOnlyCount.toLocaleString();
     el.segCountFree.textContent = DATA.meta.freeCount.toLocaleString();
-    const updatedTxt = DATA.meta.updated ? `Updated ${DATA.meta.updated}` : "Company-wise";
+    const updatedTxt = DATA.meta.updated ? `Updated ${DATA.meta.updated}` : "problemManager";
     el.datasetMeta.textContent = `${updatedTxt} · ${DATA.meta.totalCompanies} companies · ${DATA.meta.totalTopics} topics`;
 
     syncControlsFromState();

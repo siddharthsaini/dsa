@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build compact data.js for the Company-wise Problems web interface.
+"""Build compact data.js for the problemManager web interface.
 
 Reads all company-wise CSV files from a clone of
 https://github.com/liquidslr/leetcode-company-wise-problems
