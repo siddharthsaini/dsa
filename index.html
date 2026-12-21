@@ -157,6 +157,26 @@
             <div id="companyList" class="facet-list" role="group" aria-label="Company filters"></div>
           </div>
 
+          <!-- Patterns -->
+          <div class="filter-group">
+            <div class="filter-label">
+              <span>Patterns <span id="patternSelCount" class="badge-mini hidden">0</span></span>
+              <div class="mode-switch" id="patternModeSwitch" title="Match ANY or ALL selected patterns">
+                <button class="mode-btn active" data-mode="any">ANY</button>
+                <button class="mode-btn" data-mode="all">ALL</button>
+              </div>
+            </div>
+            <div class="pat-kind-row" id="patternKindFilter" role="group" aria-label="Pattern rule source">
+              <button class="pat-kind-btn active" data-kind="all">All</button>
+              <button class="pat-kind-btn" data-kind="exact" title="Derived strictly from upstream tags">Exact</button>
+              <button class="pat-kind-btn" data-kind="heuristic" title="Hybrid tag + title rules (Grokking-style)">~ Heuristic</button>
+            </div>
+            <div class="mini-search">
+              <input id="patternSearch" type="search" placeholder="Filter patterns… (− excludes)" autocomplete="off" spellcheck="false">
+            </div>
+            <div id="patternList" class="facet-list" role="group" aria-label="Pattern filters"></div>
+          </div>
+
           <!-- Topics / Tags -->
           <div class="filter-group">
             <div class="filter-label">
@@ -272,6 +292,10 @@
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>
               Cards
             </button>
+            <button class="tab-btn" data-view="patterns" role="tab" aria-selected="false">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
+              Patterns
+            </button>
             <button class="tab-btn" data-view="topics" role="tab" aria-selected="false">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>
               Topics
@@ -358,6 +382,42 @@
             <button id="nextPageBtn" class="btn btn-ghost btn-sm">Next →</button>
           </div>
         </div>
+
+        <!-- PATTERNS EXPLORER VIEW -->
+        <section id="patternsView" class="view-pane hidden">
+          <div class="dir-toolbar">
+            <input id="dirPatSearch" type="search" class="dir-search" placeholder="Search interview patterns…" autocomplete="off">
+            <select id="dirPatKind" class="dir-select" aria-label="Filter pattern type">
+              <option value="all">All Types</option>
+              <option value="exact">Exact (Tag-based)</option>
+              <option value="heuristic">Heuristic (~ Title + Tag)</option>
+            </select>
+            <select id="dirPatSort" class="dir-select" aria-label="Sort patterns">
+              <option value="total:desc">Most Problems</option>
+              <option value="paid:desc">Most Paid-Only</option>
+              <option value="solved:desc">Highest Solved %</option>
+              <option value="rating:desc">Highest Avg Rating</option>
+              <option value="name:asc">Name (A → Z)</option>
+            </select>
+            <span class="dir-hint">Click any pattern to filter problems</span>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table dir-table">
+              <thead>
+                <tr>
+                  <th>Pattern</th>
+                  <th>Source</th>
+                  <th class="num">Total</th>
+                  <th class="num">Paid-Only</th>
+                  <th>Difficulty Mix</th>
+                  <th class="num">Avg Rating</th>
+                  <th>Solved</th>
+                </tr>
+              </thead>
+              <tbody id="dirPatternsBody"></tbody>
+            </table>
+          </div>
+        </section>
 
         <!-- TOPICS EXPLORER VIEW -->
         <section id="topicsView" class="view-pane hidden">

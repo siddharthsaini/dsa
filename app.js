@@ -21,8 +21,115 @@
   const DIFF_LABELS = ["Easy", "Medium", "Hard"];
   const DIFF_CLASSES = ["easy", "medium", "hard"];
   const VALID_SORTS = ["companies", "freq", "id", "title", "diff", "acc", "rating"];
-  const VALID_VIEWS = ["table", "cards", "topics", "companies"];
+  const VALID_VIEWS = ["table", "cards", "patterns", "topics", "companies"];
   const VALID_PAGE_SIZES = [25, 50, 100, 200];
+
+  // ── Curated Interview Pattern Rules (Exact + Heuristic) ───────
+  const hasAnyTag = (t, arr) => arr.some((x) => t.has(x));
+  const PATTERN_DEFS = [
+    // Option 1: Exact (strictly derived from upstream tags)
+    { name: "Two Pointers", kind: "exact", desc: "Exact tag: Two Pointers", match: (_p, t) => t.has("Two Pointers") },
+    { name: "Sliding Window", kind: "exact", desc: "Exact tag: Sliding Window", match: (_p, t) => t.has("Sliding Window") },
+    { name: "Prefix Sum", kind: "exact", desc: "Exact tag: Prefix Sum", match: (_p, t) => t.has("Prefix Sum") },
+    { name: "Binary Search", kind: "exact", desc: "Exact tag: Binary Search", match: (_p, t) => t.has("Binary Search") },
+    { name: "Monotonic Stack / Queue", kind: "exact", desc: "Monotonic Stack or Monotonic Queue", match: (_p, t) => hasAnyTag(t, ["Monotonic Stack", "Monotonic Queue"]) },
+    { name: "Top K / Heap", kind: "exact", desc: "Heap (Priority Queue), Quickselect, or Bucket Sort", match: (_p, t) => hasAnyTag(t, ["Heap (Priority Queue)", "Quickselect", "Bucket Sort"]) },
+    { name: "Backtracking & Subsets", kind: "exact", desc: "Exact tag: Backtracking", match: (_p, t) => t.has("Backtracking") },
+    { name: "BFS / Level-Order", kind: "exact", desc: "Exact tag: Breadth-First Search", match: (_p, t) => t.has("Breadth-First Search") },
+    { name: "DFS / Tree & Graph", kind: "exact", desc: "Exact tag: Depth-First Search", match: (_p, t) => t.has("Depth-First Search") },
+    { name: "Union-Find (DSU)", kind: "exact", desc: "Exact tag: Union-Find", match: (_p, t) => t.has("Union-Find") },
+    { name: "Topological Sort", kind: "exact", desc: "Exact tag: Topological Sort", match: (_p, t) => t.has("Topological Sort") },
+    { name: "Shortest Path", kind: "exact", desc: "Dijkstra, Bellman-Ford, Floyd-Warshall, 0-1 BFS, A*", match: (_p, t) => hasAnyTag(t, ["Shortest Path", "Dijkstra's Algorithm", "Bellman–Ford Algorithm", "Floyd–Warshall Algorithm", "0-1 BFS", "K Shortest Path", "A* Search"]) },
+    { name: "MST & Connectivity", kind: "exact", desc: "Kruskal, Prim, Borůvka, SCC, Bridges, Articulation Points", match: (_p, t) => hasAnyTag(t, ["Minimum Spanning Tree", "Kruskal's Algorithm", "Prim's Algorithm", "Borůvka's Algorithm", "Strongly Connected Component", "Tarjan's SCC Algorithm", "Kosaraju's Algorithm", "Biconnected Component", "Bridge (Graph)", "Articulation Point"]) },
+    { name: "DP: Core & Memo", kind: "exact", desc: "Dynamic Programming or Memoization", match: (_p, t) => hasAnyTag(t, ["Dynamic Programming", "Memoization"]) },
+    { name: "DP: Knapsack", kind: "exact", desc: "0-1, Complete, Mixed, Multiple, or Knapsack Problem", match: (_p, t) => hasAnyTag(t, ["Knapsack Problem", "0-1 Knapsack", "Complete Knapsack", "Mixed Knapsack", "Multiple Knapsack"]) },
+    { name: "DP: Subsequence (LIS/LCS)", kind: "exact", desc: "Longest Increasing or Common Subsequence", match: (_p, t) => hasAnyTag(t, ["Longest Increasing Subsequence", "Longest Common Subsequence"]) },
+    { name: "DP: Trees & Bitmask", kind: "exact", desc: "DP on Trees, or Bitmask paired with DP/Memoization", match: (_p, t) => t.has("DP on Trees") || (t.has("Bitmask") && hasAnyTag(t, ["Dynamic Programming", "Memoization"])) },
+    { name: "Range Queries (Seg / BIT)", kind: "exact", desc: "Segment Tree, BIT, RMQ, Sparse Table, Sqrt Decomp, Li Chao", match: (_p, t) => hasAnyTag(t, ["Segment Tree", "Binary Indexed Tree", "Range Minimum/Maximum Query", "Sparse Table", "Sqrt Decomposition", "Li Chao Tree"]) },
+    { name: "Divide & Conquer", kind: "exact", desc: "Exact tag: Divide and Conquer", match: (_p, t) => t.has("Divide and Conquer") },
+    { name: "String Matching & Hashing", kind: "exact", desc: "KMP, Z, Rolling Hash, Boyer-Moore, Aho-Corasick, Manacher, Suffix", match: (_p, t) => hasAnyTag(t, ["String Matching", "Knuth–Morris–Pratt Algorithm", "Z Algorithm", "Rolling Hash", "Boyer–Moore String-Search Algorithm", "Aho–Corasick Algorithm", "Manacher", "Suffix Array", "Suffix Automaton", "Suffix Tree"]) },
+    { name: "Trie / Prefix Tree", kind: "exact", desc: "Exact tag: Trie", match: (_p, t) => t.has("Trie") },
+    { name: "Parentheses / Brackets", kind: "exact", desc: "Exact tag: Bracket Sequences", match: (_p, t) => t.has("Bracket Sequences") },
+    { name: "Grid / Matrix Traversal", kind: "exact", desc: "Matrix paired with BFS, DFS, Union-Find, or Shortest Path", match: (_p, t) => t.has("Matrix") && hasAnyTag(t, ["Breadth-First Search", "Depth-First Search", "Union-Find", "0-1 BFS", "Shortest Path"]) },
+    { name: "Data Stream", kind: "exact", desc: "Exact tag: Data Stream", match: (_p, t) => t.has("Data Stream") },
+    { name: "Bit Manipulation", kind: "exact", desc: "Exact tag: Bit Manipulation", match: (_p, t) => t.has("Bit Manipulation") },
+    { name: "Game Theory / Minimax", kind: "exact", desc: "Game Theory, Minimax, Nim, Sprague-Grundy, Zero-Sum", match: (_p, t) => hasAnyTag(t, ["Game Theory", "Minimax", "Nim Game", "Sprague–Grundy Theorem", "Impartial Game", "Zero-Sum Game"]) },
+
+    // Option 2: Heuristic (Grokking-style tag + title rules)
+    {
+      name: "Intervals / Sweep Line",
+      kind: "heuristic",
+      desc: "Sweep Line tag or interval/meeting/calendar title heuristic",
+      match: (titleL, t) =>
+        t.has("Sweep Line") ||
+        (!t.has("Database") &&
+          hasAnyTag(t, ["Array", "Sorting", "Greedy", "Heap (Priority Queue)", "Binary Search", "Ordered Set"]) &&
+          /\binterval(s)?\b|\bmeeting rooms?\b|\bmy calendar\b|\bemployee free time\b|\bcar pooling\b|\bcorporate flight\b|\bminimum number of arrows\b|\bbrightest position\b|\brange module\b|\bcount days without meetings\b|\boverlap\b/.test(titleL)),
+    },
+    {
+      name: "Binary Search on Answer",
+      kind: "heuristic",
+      desc: "Binary Search tag + minimax/capacity/threshold title heuristic",
+      match: (titleL, t) =>
+        t.has("Binary Search") &&
+        /\bkoko\b|\bship packages\b|\bsplit array largest\b|\bmagnetic force\b|\bdivisor given a threshold\b|\bbouquets\b|\bminimum (time|speed|days|cost|limit|effort|penalty|number of days|number of trips|garden|moves|initial|maximum|size of)\b|\bmaximum (candies|tastiness|running time|value at a given|distance between|side length|white tiles|font|number of (removable|alloys|tasks))\b|\bminimized maximum\b|\bminimize (the )?(max|maximum)\b|\bmaximize (the )?(min|minimum)\b|\bcapacity to\b|\bhouse robber iv\b|\ballocate\b|\bcutting ribbons\b|\bmaximum average subarray ii\b|\bheaters\b|\bswim in rising water\b|\bpath with minimum effort\b|\bkth smallest pair distance\b|\bseparate squares\b/.test(titleL),
+    },
+    {
+      name: "Subsets / Permutations / Combo",
+      kind: "heuristic",
+      desc: "Backtracking/Bitmask/Recursion + subset/perm/combo title heuristic",
+      match: (titleL, t) =>
+        hasAnyTag(t, ["Backtracking", "Bitmask", "Recursion"]) &&
+        /\bsubset|\bpermutation|\bcombination|\bpower set\b|\bletter case\b|\bgenerate parentheses\b|\bletter combinations\b|\bpalindrome partitioning\b|\bfind unique binary string\b/.test(titleL),
+    },
+    {
+      name: "In-place Linked List",
+      kind: "heuristic",
+      desc: "Linked List tag + reverse/rotate/reorder/partition title heuristic",
+      match: (titleL, t) =>
+        t.has("Linked List") &&
+        !titleL.includes("copy") &&
+        /\breverse\b|\brotate\b|\bswap nodes\b|\bpartition\b|\bodd even\b|\bsplit linked\b|\breorder list\b|\bremove nth\b|\bk-group\b|\bpair sum\b|\bsort list\b|\bremove duplicates\b|\binsert into a sorted\b/.test(titleL),
+    },
+    {
+      name: "Fast & Slow Pointers",
+      kind: "heuristic",
+      desc: "Floyd's Cycle tag or cycle/middle/palindrome linked-list heuristic",
+      match: (titleL, t) =>
+        t.has("Floyd's Cycle Finding Algorithm") ||
+        (t.has("Linked List") &&
+          !/design circular|insert into a sorted circular/.test(titleL) &&
+          /\bcycle\b|\bmiddle of\b|\bpalindrome linked\b|\breorder list\b|\bdelete the middle\b/.test(titleL)) ||
+        /\bhappy number\b|\bcircular array loop\b|\bfind the duplicate number\b/.test(titleL),
+    },
+    {
+      name: "Two Heaps",
+      kind: "heuristic",
+      desc: "Heap/Stream/Ordered Set + median/IPO/dual-heap scheduling heuristic",
+      match: (titleL, t) =>
+        hasAnyTag(t, ["Heap (Priority Queue)", "Data Stream", "Ordered Set"]) &&
+        /\bmedian\b|\bipo\b|\btotal cost to hire\b|\bmeeting rooms iii\b|\bmaximum subsequence score\b|\bmaximum performance of a team\b|\bfind right interval\b|\bminimize deviation\b|\bsingle-threaded cpu\b|\bprocess tasks using servers\b/.test(titleL),
+    },
+    {
+      name: "Cyclic Sort",
+      kind: "heuristic",
+      desc: "Array tag + 1..N missing/duplicate index-placement title heuristic",
+      match: (titleL, t) =>
+        t.has("Array") &&
+        !titleL.includes("arithmetic progression") &&
+        /\bfirst missing positive\b|\bmissing number\b|\bdisappeared in an array\b|\bfind all duplicates\b|\bset mismatch\b|\bfind the duplicate number\b|\bcouples holding hands\b/.test(titleL),
+    },
+    {
+      name: "K-way Merge",
+      kind: "heuristic",
+      desc: "Heap/Merge Sort/D&C + merge-k/kth-in-sorted title heuristic",
+      match: (titleL, t) =>
+        hasAnyTag(t, ["Heap (Priority Queue)", "Merge Sort", "Divide and Conquer"]) &&
+        /\bmerge k\b|\bkth smallest\b.*\b(sorted|matrix)\b|\bsmallest range\b|\bk pairs with smallest\b|\bsmallest sum\b.*\brows\b|\bk-th smallest prime\b/.test(titleL),
+    },
+  ];
+  const PATTERN_NAMES = PATTERN_DEFS.map((d) => d.name);
+  const PAT_TO_IDX = new Map(PATTERN_NAMES.map((name, i) => [name, i]));
 
   // ── Preprocess Problems for Fast Filtering ────────────────────
   const CATEGORIES = DATA.categories;
@@ -63,6 +170,14 @@
     }
 
     const tagNames = tagIndices.map((ti) => TOPICS[ti]);
+    const tagNameSet = new Set(tagNames);
+    const titleLower = title.toLowerCase();
+    const patIndices = [];
+    for (let i = 0; i < PATTERN_DEFS.length; i++) {
+      if (PATTERN_DEFS[i].match(titleLower, tagNameSet)) patIndices.push(i);
+    }
+    const patNames = patIndices.map((pi) => PATTERN_NAMES[pi]);
+
     const searchText = [
       String(id || ""),
       "#" + String(id || ""),
@@ -71,6 +186,7 @@
       CATEGORIES[catIdx] || "",
       contest,
       tagNames.join(" "),
+      patNames.join(" "),
       compLowerParts.join(" "),
     ]
       .join(" ")
@@ -89,6 +205,9 @@
       tags: tagIndices,
       tagSet: new Set(tagIndices),
       tagNames,
+      pats: patIndices,
+      patSet: new Set(patIndices),
+      patNames,
       companies: compEntries, // sorted by all-time freq desc
       compMap,
       compCount: compEntries.length,
@@ -103,7 +222,19 @@
 
   const PROBLEMS_BY_SLUG = new Map(PROBLEMS.map((p) => [p.slug, p]));
 
-  // Precompute global topic baseline stats for directory
+  // Precompute global topic & pattern baseline stats for directories
+  const PATTERN_BASE = PATTERN_DEFS.map((d, pi) => ({
+    pi,
+    name: d.name,
+    kind: d.kind,
+    desc: d.desc,
+    total: 0,
+    paid: 0,
+    diffs: [0, 0, 0],
+    ratingSum: 0,
+    ratingCnt: 0,
+    slugs: [],
+  }));
   const TOPIC_BASE = TOPICS.map((name, ti) => ({
     ti,
     name,
@@ -116,6 +247,17 @@
   }));
   const COMP_SLUGS = COMPANIES.map(() => []);
   PROBLEMS.forEach((p) => {
+    p.pats.forEach((pi) => {
+      const pt = PATTERN_BASE[pi];
+      pt.total++;
+      if (p.paid) pt.paid++;
+      pt.diffs[p.diff]++;
+      if (p.rating > 0) {
+        pt.ratingSum += p.rating;
+        pt.ratingCnt++;
+      }
+      pt.slugs.push(p.slug);
+    });
     p.tags.forEach((ti) => {
       const t = TOPIC_BASE[ti];
       t.total++;
@@ -142,6 +284,10 @@
     search: "",
     compInclude: new Set(),
     compMode: "any", // any | all
+    patInclude: new Set(),
+    patExclude: new Set(),
+    patMode: "any", // any | all
+    patKind: "all", // all | exact | heuristic
     topicInclude: new Set(),
     topicExclude: new Set(),
     topicMode: "any", // any | all
@@ -156,12 +302,16 @@
     hideTags: false,
     sortBy: "companies",
     sortDir: "desc",
-    view: "table", // table | cards | topics | companies
+    view: "table", // table | cards | patterns | topics | companies
     page: 1,
     pageSize: 50,
     theme: "dark",
     compSearch: "",
+    patSearch: "",
     topicSearch: "",
+    dirPatSearch: "",
+    dirPatKind: "all",
+    dirPatSort: "total:desc",
     dirTopicSearch: "",
     dirTopicSort: "total:desc",
     dirCompSearch: "",
@@ -181,6 +331,10 @@
       search: state.search,
       compNames: [...state.compInclude].map((ci) => COMPANY_NAMES[ci]).filter(Boolean),
       compMode: state.compMode,
+      patNames: [...state.patInclude].map((pi) => PATTERN_NAMES[pi]).filter(Boolean),
+      xPatNames: [...state.patExclude].map((pi) => PATTERN_NAMES[pi]).filter(Boolean),
+      patMode: state.patMode,
+      patKind: state.patKind,
       topicNames: [...state.topicInclude].map((ti) => TOPICS[ti]).filter(Boolean),
       xTopicNames: [...state.topicExclude].map((ti) => TOPICS[ti]).filter(Boolean),
       topicMode: state.topicMode,
@@ -198,6 +352,8 @@
       view: state.view,
       pageSize: state.pageSize,
       theme: state.theme,
+      dirPatKind: state.dirPatKind,
+      dirPatSort: state.dirPatSort,
       dirTopicSort: state.dirTopicSort,
       dirCompSort: state.dirCompSort,
     };
@@ -227,6 +383,14 @@
       state.compInclude = new Set(prefs.compNames.map((n) => COMP_TO_IDX.get(n)).filter((x) => x !== undefined));
     }
     if (prefs.compMode === "any" || prefs.compMode === "all") state.compMode = prefs.compMode;
+    if (Array.isArray(prefs.patNames)) {
+      state.patInclude = new Set(prefs.patNames.map((n) => PAT_TO_IDX.get(n)).filter((x) => x !== undefined));
+    }
+    if (Array.isArray(prefs.xPatNames)) {
+      state.patExclude = new Set(prefs.xPatNames.map((n) => PAT_TO_IDX.get(n)).filter((x) => x !== undefined));
+    }
+    if (prefs.patMode === "any" || prefs.patMode === "all") state.patMode = prefs.patMode;
+    if (["all", "exact", "heuristic"].includes(prefs.patKind)) state.patKind = prefs.patKind;
     if (Array.isArray(prefs.topicNames)) {
       state.topicInclude = new Set(prefs.topicNames.map((n) => TOPIC_TO_IDX.get(n)).filter((x) => x !== undefined));
     }
@@ -248,6 +412,10 @@
     if (VALID_VIEWS.includes(prefs.view)) state.view = prefs.view;
     if (VALID_PAGE_SIZES.includes(Number(prefs.pageSize))) state.pageSize = Number(prefs.pageSize);
     if (prefs.theme === "dark" || prefs.theme === "light") state.theme = prefs.theme;
+    if (["all", "exact", "heuristic"].includes(prefs.dirPatKind)) state.dirPatKind = prefs.dirPatKind;
+    if (typeof prefs.dirPatSort === "string" && prefs.dirPatSort.includes(":")) {
+      state.dirPatSort = prefs.dirPatSort;
+    }
     if (typeof prefs.dirTopicSort === "string" && prefs.dirTopicSort.includes(":")) {
       state.dirTopicSort = prefs.dirTopicSort;
     }
@@ -307,6 +475,7 @@
 
   let filteredProblems = [];
   let cachedCompCounts = new Array(COMPANIES.length).fill(0);
+  let cachedPatCounts = new Array(PATTERN_DEFS.length).fill(0);
   let cachedTopicCounts = new Array(TOPICS.length).fill(0);
   let initialized = false;
 
@@ -346,6 +515,11 @@
     companySelCount: $("companySelCount"),
     companySearch: $("companySearch"),
     companyList: $("companyList"),
+    patternModeSwitch: $("patternModeSwitch"),
+    patternSelCount: $("patternSelCount"),
+    patternKindFilter: $("patternKindFilter"),
+    patternSearch: $("patternSearch"),
+    patternList: $("patternList"),
     topicModeSwitch: $("topicModeSwitch"),
     topicSelCount: $("topicSelCount"),
     topicSearch: $("topicSearch"),
@@ -387,6 +561,11 @@
     prevPageBtn: $("prevPageBtn"),
     nextPageBtn: $("nextPageBtn"),
     pageInfo: $("pageInfo"),
+    patternsView: $("patternsView"),
+    dirPatSearch: $("dirPatSearch"),
+    dirPatKind: $("dirPatKind"),
+    dirPatSort: $("dirPatSort"),
+    dirPatternsBody: $("dirPatternsBody"),
     topicsView: $("topicsView"),
     dirTopicSearch: $("dirTopicSearch"),
     dirTopicSort: $("dirTopicSort"),
@@ -482,6 +661,8 @@
       state.win !== "all" ||
       state.search.trim() !== "" ||
       state.compInclude.size > 0 ||
+      state.patInclude.size > 0 ||
+      state.patExclude.size > 0 ||
       state.topicInclude.size > 0 ||
       state.topicExclude.size > 0 ||
       state.freqMin !== null ||
@@ -499,6 +680,7 @@
   function matchesBaseFilters(p, opts) {
     const skipDiff = opts && opts.skipDiff;
     const skipComp = opts && opts.skipComp;
+    const skipPat = opts && opts.skipPat;
     const skipTopic = opts && opts.skipTopic;
 
     if (state.access === "paid" && !p.paid) return false;
@@ -541,6 +723,30 @@
           }
         }
         if (!matched) return false;
+      }
+    }
+
+    if (!skipPat) {
+      if (state.patExclude.size > 0) {
+        for (const pi of state.patExclude) {
+          if (p.patSet.has(pi)) return false;
+        }
+      }
+      if (state.patInclude.size > 0) {
+        if (state.patMode === "all") {
+          for (const pi of state.patInclude) {
+            if (!p.patSet.has(pi)) return false;
+          }
+        } else {
+          let matched = false;
+          for (const pi of state.patInclude) {
+            if (p.patSet.has(pi)) {
+              matched = true;
+              break;
+            }
+          }
+          if (!matched) return false;
+        }
       }
     }
 
@@ -591,6 +797,7 @@
     const list = [];
     const diffCounts = [0, 0, 0];
     cachedCompCounts.fill(0);
+    cachedPatCounts.fill(0);
     cachedTopicCounts.fill(0);
     const wi = WIN_INDEX[state.win];
 
@@ -608,6 +815,11 @@
           if (state.win === "all" || (e[wi + 1] || 0) > 0) {
             cachedCompCounts[e[0]]++;
           }
+        }
+      }
+      if (matchesBaseFilters(p, { skipPat: true })) {
+        for (let j = 0; j < p.pats.length; j++) {
+          cachedPatCounts[p.pats[j]]++;
         }
       }
       if (matchesBaseFilters(p, { skipTopic: true })) {
@@ -650,6 +862,7 @@
     renderDiffFacetCounts(diffCounts);
     renderCategoryChips();
     renderCompanyFacet();
+    renderPatternFacet();
     renderTopicFacet();
     renderKPIs();
     renderActivePills();
@@ -657,6 +870,8 @@
 
     if (state.view === "table" || state.view === "cards") {
       renderProblemViews();
+    } else if (state.view === "patterns") {
+      renderPatternsDirectory();
     } else if (state.view === "topics") {
       renderTopicsDirectory();
     } else if (state.view === "companies") {
@@ -738,6 +953,47 @@
         ? `<div class="facet-empty">+${indices.length - limit} more — type to search</div>`
         : "";
     el.companyList.innerHTML = rows + tail;
+  }
+
+  function renderPatternFacet() {
+    const selTotal = state.patInclude.size + state.patExclude.size;
+    el.patternSelCount.textContent = String(selTotal);
+    el.patternSelCount.classList.toggle("hidden", selTotal === 0);
+
+    const q = state.patSearch.trim().toLowerCase();
+    const indices = [];
+    for (let i = 0; i < PATTERN_DEFS.length; i++) {
+      const def = PATTERN_DEFS[i];
+      const pinned = state.patInclude.has(i) || state.patExclude.has(i);
+      if (!pinned && state.patKind !== "all" && def.kind !== state.patKind) continue;
+      if (q && !def.name.toLowerCase().includes(q) && !def.desc.toLowerCase().includes(q)) continue;
+      indices.push(i);
+    }
+    indices.sort((a, b) => {
+      const sa = state.patInclude.has(a) || state.patExclude.has(a) ? 1 : 0;
+      const sb = state.patInclude.has(b) || state.patExclude.has(b) ? 1 : 0;
+      if (sa !== sb) return sb - sa;
+      return cachedPatCounts[b] - cachedPatCounts[a] || PATTERN_DEFS[a].name.localeCompare(PATTERN_DEFS[b].name);
+    });
+
+    if (indices.length === 0) {
+      el.patternList.innerHTML = `<div class="facet-empty">No matching patterns</div>`;
+      return;
+    }
+    el.patternList.innerHTML = indices
+      .map((pi) => {
+        const def = PATTERN_DEFS[pi];
+        const inc = state.patInclude.has(pi);
+        const exc = state.patExclude.has(pi);
+        const cls = inc ? "selected" : exc ? "excluded" : "";
+        const heur = def.kind === "heuristic" ? `<span class="facet-heur-mark" title="Heuristic rule">~</span>` : "";
+        return `<div class="facet-row ${cls}" data-pi="${pi}" title="${esc(def.desc)} · Click to include · − to exclude">
+          <span class="facet-name">${esc(def.name)}${heur}</span>
+          <span class="facet-cnt">${cachedPatCounts[pi]}</span>
+          <button type="button" class="facet-excl-btn" data-excl-pi="${pi}" title="${exc ? "Remove exclusion" : "Exclude pattern"}">−</button>
+        </div>`;
+      })
+      .join("");
   }
 
   function renderTopicFacet() {
@@ -826,6 +1082,11 @@
     state.diffs.forEach((d) => add(DIFF_LABELS[d], `diff:${d}`));
     state.cats.forEach((ci) => add(`Category: ${CATEGORIES[ci]}`, `cat:${ci}`));
     state.compInclude.forEach((ci) => add(COMPANY_NAMES[ci], `comp:${ci}`));
+    state.patInclude.forEach((pi) => {
+      const prefix = PATTERN_DEFS[pi].kind === "heuristic" ? "~ " : "";
+      add(`Pattern: ${prefix}${PATTERN_NAMES[pi]}`, `pat:${pi}`);
+    });
+    state.patExclude.forEach((pi) => add(`NOT Pattern: ${PATTERN_NAMES[pi]}`, `xpat:${pi}`, "exclude"));
     state.topicInclude.forEach((ti) => add(TOPICS[ti], `topic:${ti}`));
     state.topicExclude.forEach((ti) => add(`NOT ${TOPICS[ti]}`, `xtopic:${ti}`, "exclude"));
 
@@ -1070,6 +1331,66 @@
   }
 
   // ── Directory Views ───────────────────────────────────────────
+  function renderPatternsDirectory() {
+    const q = state.dirPatSearch.trim().toLowerCase();
+    const kindFilter = state.dirPatKind;
+    const [key, dir] = state.dirPatSort.split(":");
+    const mult = dir === "asc" ? 1 : -1;
+
+    const rows = PATTERN_BASE.filter(
+      (pt) =>
+        (kindFilter === "all" || pt.kind === kindFilter) &&
+        (!q || pt.name.toLowerCase().includes(q) || pt.desc.toLowerCase().includes(q))
+    ).map((pt) => {
+      let solved = 0;
+      for (let i = 0; i < pt.slugs.length; i++) {
+        if (getStatus(pt.slugs[i]) === "solved") solved++;
+      }
+      const avgRating = pt.ratingCnt ? Math.round(pt.ratingSum / pt.ratingCnt) : 0;
+      const solvedPct = pt.total ? (solved / pt.total) * 100 : 0;
+      return { ...pt, solved, solvedPct, avgRating };
+    });
+
+    rows.sort((a, b) => {
+      if (key === "name") return a.name.localeCompare(b.name) * mult;
+      if (key === "paid") return (a.paid - b.paid) * mult || b.total - a.total;
+      if (key === "solved") return (a.solvedPct - b.solvedPct) * mult || b.total - a.total;
+      if (key === "rating") return (a.avgRating - b.avgRating) * mult || b.total - a.total;
+      return (a.total - b.total) * mult;
+    });
+
+    el.dirPatternsBody.innerHTML = rows
+      .map((pt) => {
+        const [e, m, h] = pt.diffs;
+        const pct = (v) => (pt.total ? (v / pt.total) * 100 : 0);
+        const badge =
+          pt.kind === "exact"
+            ? `<span class="pat-badge exact">Exact</span>`
+            : `<span class="pat-badge heur">~ Heuristic</span>`;
+        return `<tr data-dir-pat="${pt.pi}">
+          <td><b>${esc(pt.name)}</b><div class="pat-sub">${esc(pt.desc)}</div></td>
+          <td>${badge}</td>
+          <td class="num">${pt.total.toLocaleString()}</td>
+          <td class="num" style="color:${pt.paid ? "var(--gold)" : "var(--text-muted)"}">${pt.paid.toLocaleString()}</td>
+          <td>
+            <div class="dir-mix-bar" title="Easy ${e} · Medium ${m} · Hard ${h}">
+              <div class="e" style="width:${pct(e)}%"></div>
+              <div class="m" style="width:${pct(m)}%"></div>
+              <div class="h" style="width:${pct(h)}%"></div>
+            </div>
+          </td>
+          <td class="num">${pt.avgRating || "—"}</td>
+          <td>
+            <div class="dir-prog">
+              <div class="dir-prog-bar"><div class="dir-prog-fill" style="width:${pt.solvedPct.toFixed(1)}%"></div></div>
+              <span>${pt.solved.toLocaleString()}/${pt.total.toLocaleString()}</span>
+            </div>
+          </td>
+        </tr>`;
+      })
+      .join("");
+  }
+
   function renderTopicsDirectory() {
     const q = state.dirTopicSearch.trim().toLowerCase();
     const [key, dir] = state.dirTopicSort.split(":");
@@ -1186,12 +1507,14 @@
     const isProbView = view === "table" || view === "cards";
     el.tableView.classList.toggle("hidden", view !== "table");
     el.cardsView.classList.toggle("hidden", view !== "cards");
+    el.patternsView.classList.toggle("hidden", view !== "patterns");
     el.topicsView.classList.toggle("hidden", view !== "topics");
     el.companiesView.classList.toggle("hidden", view !== "companies");
     el.problemToolbarControls.classList.toggle("hidden", !isProbView);
     el.paginationBar.classList.toggle("hidden", !isProbView || filteredProblems.length === 0);
 
     if (isProbView) renderProblemViews();
+    else if (view === "patterns") renderPatternsDirectory();
     else if (view === "topics") renderTopicsDirectory();
     else if (view === "companies") renderCompaniesDirectory();
     if (initialized) saveUserState();
@@ -1277,6 +1600,20 @@
         </div>
       </div>
       <div>
+        <div class="drawer-section-title"><span>Patterns (${p.pats.length})</span><span class="filter-sub">~ = heuristic</span></div>
+        ${
+          p.pats.length
+            ? `<div class="pill-list">${p.pats
+                .map((pi) => {
+                  const def = PATTERN_DEFS[pi];
+                  const pref = def.kind === "heuristic" ? "~ " : "";
+                  return `<button type="button" class="mini-pill" data-drawer-pat="${pi}" title="${esc(def.desc)}">${esc(pref + def.name)}</button>`;
+                })
+                .join("")}</div>`
+            : `<span class="tags-hidden-msg">No pattern matched</span>`
+        }
+      </div>
+      <div>
         <div class="drawer-section-title"><span>Topics (${p.tags.length})</span></div>
         ${
           p.tags.length
@@ -1344,6 +1681,16 @@
         if (state.view === "table") renderProblemViews();
       }, 250)
     );
+    el.drawerContent.querySelectorAll("[data-drawer-pat]").forEach((btn) => {
+      btn.onclick = () => {
+        const pi = Number(btn.dataset.drawerPat);
+        state.patExclude.delete(pi);
+        state.patInclude.add(pi);
+        closeDrawer();
+        setView("table");
+        recompute(true);
+      };
+    });
     el.drawerContent.querySelectorAll("[data-drawer-topic]").forEach((btn) => {
       btn.onclick = () => {
         state.topicInclude.add(Number(btn.dataset.drawerTopic));
@@ -1390,6 +1737,7 @@
       `Frequency (${WIN_LABELS[state.win]})`,
       "Company Count",
       "Top Companies",
+      "Patterns",
       "Topics",
       "URL",
     ];
@@ -1409,6 +1757,7 @@
           getActiveFreq(p).toFixed(1),
           p.compCount,
           topComps,
+          p.patNames.join("; "),
           p.tagNames.join("; "),
           p.url,
         ]
@@ -1442,6 +1791,9 @@
     if (state.cats.size) params.set("cat", [...state.cats].map((ci) => CATEGORIES[ci]).join(","));
     if (state.compInclude.size) params.set("co", [...state.compInclude].map((ci) => COMPANY_NAMES[ci]).join(","));
     if (state.compMode === "all") params.set("cmode", "all");
+    if (state.patInclude.size) params.set("pat", [...state.patInclude].map((pi) => PATTERN_NAMES[pi]).join(","));
+    if (state.patExclude.size) params.set("xpat", [...state.patExclude].map((pi) => PATTERN_NAMES[pi]).join(","));
+    if (state.patMode === "all") params.set("pmode", "all");
     if (state.topicInclude.size) params.set("tag", [...state.topicInclude].map((ti) => TOPICS[ti]).join(","));
     if (state.topicExclude.size) params.set("xtag", [...state.topicExclude].map((ti) => TOPICS[ti]).join(","));
     if (state.topicMode === "all") params.set("tmode", "all");
@@ -1493,6 +1845,9 @@
     if (p.get("cat")) state.cats = resolveNameOrIdxList(p.get("cat"), CAT_TO_IDX, CATEGORIES.length);
     if (p.get("co")) state.compInclude = resolveNameOrIdxList(p.get("co"), COMP_TO_IDX, COMPANIES.length);
     if (p.get("cmode") === "all" || p.get("cmode") === "any") state.compMode = p.get("cmode");
+    if (p.get("pat")) state.patInclude = resolveNameOrIdxList(p.get("pat"), PAT_TO_IDX, PATTERN_NAMES.length);
+    if (p.get("xpat")) state.patExclude = resolveNameOrIdxList(p.get("xpat"), PAT_TO_IDX, PATTERN_NAMES.length);
+    if (p.get("pmode") === "all" || p.get("pmode") === "any") state.patMode = p.get("pmode");
     if (p.get("tag")) state.topicInclude = resolveNameOrIdxList(p.get("tag"), TOPIC_TO_IDX, TOPICS.length);
     if (p.get("xtag")) state.topicExclude = resolveNameOrIdxList(p.get("xtag"), TOPIC_TO_IDX, TOPICS.length);
     if (p.get("tmode") === "all" || p.get("tmode") === "any") state.topicMode = p.get("tmode");
@@ -1524,6 +1879,8 @@
     el.statusFilter.querySelectorAll(".chip").forEach((b) => b.classList.toggle("active", b.dataset.status === state.status));
     el.windowFilter.querySelectorAll(".chip").forEach((b) => b.classList.toggle("active", b.dataset.win === state.win));
     el.companyModeSwitch.querySelectorAll(".mode-btn").forEach((b) => b.classList.toggle("active", b.dataset.mode === state.compMode));
+    el.patternModeSwitch.querySelectorAll(".mode-btn").forEach((b) => b.classList.toggle("active", b.dataset.mode === state.patMode));
+    el.patternKindFilter.querySelectorAll(".pat-kind-btn").forEach((b) => b.classList.toggle("active", b.dataset.kind === state.patKind));
     el.topicModeSwitch.querySelectorAll(".mode-btn").forEach((b) => b.classList.toggle("active", b.dataset.mode === state.topicMode));
     el.freqMin.value = state.freqMin ?? "";
     el.freqMax.value = state.freqMax ?? "";
@@ -1535,6 +1892,8 @@
     el.ratedOnlyCheck.checked = state.ratedOnly;
     el.hideTagsToggle.checked = state.hideTags;
     el.pageSizeSelect.value = String(state.pageSize);
+    el.dirPatKind.value = state.dirPatKind;
+    el.dirPatSort.value = state.dirPatSort;
     el.dirTopicSort.value = state.dirTopicSort;
     el.dirCompSort.value = state.dirCompSort;
   }
@@ -1549,6 +1908,10 @@
     state.compInclude.clear();
     state.compMode = "any";
     state.compSearch = "";
+    state.patInclude.clear();
+    state.patExclude.clear();
+    state.patMode = "any";
+    state.patSearch = "";
     state.topicInclude.clear();
     state.topicExclude.clear();
     state.topicMode = "any";
@@ -1564,6 +1927,7 @@
     state.sortBy = "companies";
     state.sortDir = "desc";
     el.companySearch.value = "";
+    el.patternSearch.value = "";
     el.topicSearch.value = "";
     syncControlsFromState();
     recompute(true);
@@ -1698,6 +2062,46 @@
       recompute(true);
     });
 
+    // Patterns facet
+    el.patternModeSwitch.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-mode]");
+      if (!btn) return;
+      state.patMode = btn.dataset.mode;
+      syncControlsFromState();
+      recompute(true);
+    });
+    el.patternKindFilter.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-kind]");
+      if (!btn) return;
+      state.patKind = btn.dataset.kind;
+      syncControlsFromState();
+      renderPatternFacet();
+      saveUserState();
+    });
+    el.patternSearch.addEventListener("input", () => {
+      state.patSearch = el.patternSearch.value;
+      renderPatternFacet();
+    });
+    el.patternList.addEventListener("click", (e) => {
+      const exclBtn = e.target.closest("[data-excl-pi]");
+      if (exclBtn) {
+        e.stopPropagation();
+        const pi = Number(exclBtn.dataset.exclPi);
+        state.patInclude.delete(pi);
+        if (state.patExclude.has(pi)) state.patExclude.delete(pi);
+        else state.patExclude.add(pi);
+        recompute(true);
+        return;
+      }
+      const row = e.target.closest("[data-pi]");
+      if (!row) return;
+      const pi = Number(row.dataset.pi);
+      state.patExclude.delete(pi);
+      if (state.patInclude.has(pi)) state.patInclude.delete(pi);
+      else state.patInclude.add(pi);
+      recompute(true);
+    });
+
     // Topics facet
     el.topicModeSwitch.addEventListener("click", (e) => {
       const btn = e.target.closest("[data-mode]");
@@ -1772,6 +2176,8 @@
       else if (key.startsWith("diff:")) state.diffs.delete(Number(key.slice(5)));
       else if (key.startsWith("cat:")) state.cats.delete(Number(key.slice(4)));
       else if (key.startsWith("comp:")) state.compInclude.delete(Number(key.slice(5)));
+      else if (key.startsWith("pat:")) state.patInclude.delete(Number(key.slice(4)));
+      else if (key.startsWith("xpat:")) state.patExclude.delete(Number(key.slice(5)));
       else if (key.startsWith("topic:")) state.topicInclude.delete(Number(key.slice(6)));
       else if (key.startsWith("xtopic:")) state.topicExclude.delete(Number(key.slice(7)));
       syncControlsFromState();
@@ -1896,6 +2302,30 @@
     };
 
     // Directory controls
+    el.dirPatSearch.addEventListener("input", debounce(() => {
+      state.dirPatSearch = el.dirPatSearch.value;
+      renderPatternsDirectory();
+    }, 100));
+    el.dirPatKind.onchange = () => {
+      state.dirPatKind = el.dirPatKind.value;
+      saveUserState();
+      renderPatternsDirectory();
+    };
+    el.dirPatSort.onchange = () => {
+      state.dirPatSort = el.dirPatSort.value;
+      saveUserState();
+      renderPatternsDirectory();
+    };
+    el.dirPatternsBody.addEventListener("click", (e) => {
+      const tr = e.target.closest("[data-dir-pat]");
+      if (!tr) return;
+      state.patInclude.clear();
+      state.patExclude.clear();
+      state.patInclude.add(Number(tr.dataset.dirPat));
+      setView("table");
+      recompute(true);
+    });
+
     el.dirTopicSearch.addEventListener("input", debounce(() => {
       state.dirTopicSearch = el.dirTopicSearch.value;
       renderTopicsDirectory();
@@ -2033,6 +2463,8 @@
       state.hideTags = false;
       state.pageSize = 50;
       state.view = "table";
+      state.dirPatKind = "all";
+      state.dirPatSort = "total:desc";
       state.dirTopicSort = "total:desc";
       state.dirCompSort = "total:desc";
       applyTheme("dark");
@@ -2076,6 +2508,12 @@
         if (typeof userState.prefs.hideTags === "boolean") state.hideTags = userState.prefs.hideTags;
         if (VALID_PAGE_SIZES.includes(Number(userState.prefs.pageSize))) {
           state.pageSize = Number(userState.prefs.pageSize);
+        }
+        if (["all", "exact", "heuristic"].includes(userState.prefs.dirPatKind)) {
+          state.dirPatKind = userState.prefs.dirPatKind;
+        }
+        if (typeof userState.prefs.dirPatSort === "string" && userState.prefs.dirPatSort.includes(":")) {
+          state.dirPatSort = userState.prefs.dirPatSort;
         }
         if (typeof userState.prefs.dirTopicSort === "string" && userState.prefs.dirTopicSort.includes(":")) {
           state.dirTopicSort = userState.prefs.dirTopicSort;

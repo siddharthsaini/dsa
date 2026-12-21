@@ -12,9 +12,9 @@ A fast, static web interface to search, filter, sort, and track **company-tagged
   - Instant search across title, `#id`, slug, topic tag, company, and contest name (`/` shortcut).
   - Status (`Todo` / `Attempted` / `Solved` / `Saved`), Difficulty (`Easy` / `Medium` / `Hard`), and Category (`Algorithms`, `Database`, `JavaScript`, `pandas`, `Concurrency`, `Shell`).
   - Time Window (`All Time`, `30 Days`, `3 Months`, `6 Months`, `> 6 Months`).
-  - Searchable **Companies** (`ANY` / `ALL` match) and **Topics & Tags** (`ANY` / `ALL` match plus `−` exclude).
+  - Searchable **Companies** (`ANY` / `ALL` match), **Patterns** (34 exact tag-derived + `~` heuristic Grokking-style patterns, `ANY` / `ALL` match plus `−` exclude), and **Topics & Tags** (`ANY` / `ALL` match plus `−` exclude).
   - Numeric ranges for Frequency, Acceptance %, Min Companies, and Contest Rating.
-- **4 Views**: **Table**, **Cards**, **Topics Directory**, and **Companies Directory**.
+- **5 Views**: **Table**, **Cards**, **Patterns Directory** (`Exact` vs `~ Heuristic`), **Topics Directory**, and **Companies Directory**.
 - **Practice tools**: spoiler-free **Hide tags** toggle, **Random** unsolved picker, slide-over detail drawer with **company × time-window frequency matrix**, personal notes, keyboard navigation (`←`/`→`/`Esc`), and **CSV export**.
 - **Full browser persistence + backup**: solved/attempted statuses, bookmarks, personal notes, **sticky filters**, sort order, view mode, page size, `Hide tags`, and theme are automatically saved in `localStorage` and included in **Export / Import Data JSON**.
 - **Shareable URLs**: active filters sync to the URL hash (taking precedence over saved sticky filters when opened via a shared link).
