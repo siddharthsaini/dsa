@@ -621,6 +621,30 @@ button { cursor: pointer; background: none; border: none; padding: 0; }
 .clickable-card:hover { border-color: rgba(234, 179, 8, 0.5); }
 .kpi-label { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted); }
 .kpi-value-row { display: flex; align-items: baseline; gap: 7px; }
+.kpi-value-split { align-items: center; justify-content: space-between; gap: 8px; }
+.kpi-value-group { display: flex; align-items: baseline; gap: 7px; min-width: 0; }
+.kpi-plan-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-2);
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: all 0.14s ease;
+}
+.kpi-plan-btn:hover:not(:disabled) {
+  background: var(--accent-soft);
+  border-color: rgba(99, 102, 241, 0.45);
+  color: var(--accent);
+}
+.kpi-plan-btn:disabled { opacity: 0.4; cursor: not-allowed; }
 .kpi-value { font-family: var(--font-mono); font-size: 22px; font-weight: 700; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
 .kpi-value.gold { color: var(--gold); }
 .kpi-value.accent { color: var(--easy); }
@@ -1101,7 +1125,8 @@ button { cursor: pointer; background: none; border: none; padding: 0; }
   padding: 12px 16px;
   border-bottom: 1px solid var(--border);
 }
-.drawer-nav { display: flex; gap: 4px; }
+.drawer-nav { display: flex; align-items: center; gap: 4px; }
+.drawer-header-title { font-size: 13px; font-weight: 700; color: var(--text); letter-spacing: -0.01em; }
 .drawer-body {
   flex: 1;
   overflow-y: auto;
@@ -1168,6 +1193,118 @@ button { cursor: pointer; background: none; border: none; padding: 0; }
 .status-seg button.active { background: var(--accent-soft); color: var(--accent); }
 .status-seg button.s-solved.active { background: var(--easy-bg); color: var(--easy); }
 .status-seg button.s-attempted.active { background: var(--med-bg); color: var(--med); }
+
+/* ── Study Plan Drawer ───────────────────────────────────────── */
+.plan-summary {
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.plan-summary-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.plan-summary-title { font-size: 16px; font-weight: 700; letter-spacing: -0.01em; color: var(--text); }
+.plan-summary-sub { font-size: 11.5px; color: var(--text-muted); margin-top: 2px; }
+.plan-note { font-size: 11px; color: var(--text-muted); line-height: 1.4; }
+.plan-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  gap: 2px;
+}
+.plan-tab {
+  padding: 6px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+  transition: all 0.13s ease;
+}
+.plan-tab:hover { color: var(--text); }
+.plan-tab.active { background: var(--accent-soft); color: var(--accent); }
+.plan-list { display: flex; flex-direction: column; gap: 8px; }
+.plan-item {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-card);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  cursor: pointer;
+  transition: border-color 0.13s ease, background 0.13s ease;
+}
+.plan-item:hover { border-color: var(--accent); background: var(--bg-hover); }
+.plan-item-head { display: flex; align-items: center; gap: 8px; }
+.plan-rank {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-muted);
+  min-width: 24px;
+}
+.plan-name { font-weight: 700; font-size: 13px; color: var(--text); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plan-tier {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 99px;
+  white-space: nowrap;
+}
+.plan-tier.p1 { background: var(--hard-bg); color: var(--hard); }
+.plan-tier.p2 { background: var(--med-bg); color: var(--med); }
+.plan-tier.p3 { background: var(--accent-soft); color: var(--accent); }
+.plan-tier.done { background: var(--easy-bg); color: var(--easy); }
+.plan-bar { width: 100%; height: 5px; border-radius: 99px; background: var(--border); overflow: hidden; }
+.plan-bar-fill { height: 100%; border-radius: 99px; background: linear-gradient(90deg, #6366f1, #a855f7); }
+.plan-bar-fill.done { background: var(--easy); }
+.plan-metrics {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.plan-metrics b { color: var(--text-2); font-weight: 600; }
+.plan-metrics .hot { color: var(--easy); }
+.plan-starter {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  color: var(--accent);
+  font-weight: 500;
+  align-self: flex-start;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.plan-starter:hover { text-decoration: underline; }
+.plan-next-row {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-card);
+  padding: 9px 11px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  cursor: pointer;
+  transition: border-color 0.13s ease, background 0.13s ease;
+}
+.plan-next-row:hover { border-color: var(--accent); background: var(--bg-hover); }
+.plan-next-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.plan-next-title { font-weight: 600; font-size: 12.5px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plan-next-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-family: var(--font-mono); font-size: 10.5px; color: var(--text-muted); }
 
 /* ── Toast ───────────────────────────────────────────────────── */
 .toast {

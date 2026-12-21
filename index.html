@@ -250,9 +250,15 @@
         <section class="kpi-strip" aria-label="Filtered dataset summary">
           <div class="kpi-card">
             <div class="kpi-label">Matching Problems</div>
-            <div class="kpi-value-row">
-              <span id="kpiTotal" class="kpi-value">0</span>
-              <span id="kpiTotalSub" class="kpi-sub">of 0</span>
+            <div class="kpi-value-row kpi-value-split">
+              <div class="kpi-value-group">
+                <span id="kpiTotal" class="kpi-value">0</span>
+                <span id="kpiTotalSub" class="kpi-sub">of 0</span>
+              </div>
+              <button id="planBtn" type="button" class="kpi-plan-btn" title="Open prioritized study plan based on current filters">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+                Plan
+              </button>
             </div>
           </div>
 
@@ -502,6 +508,7 @@
         <button id="drawerNextBtn" class="icon-btn" title="Next problem (→)" aria-label="Next problem">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
         </button>
+        <span id="drawerHeaderTitle" class="drawer-header-title hidden">Study Plan</span>
       </div>
       <button id="drawerCloseBtn" class="icon-btn" title="Close (Esc)" aria-label="Close details">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>

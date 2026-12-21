@@ -322,7 +322,9 @@
     dirCompSearch: "",
     dirCompSort: "total:desc",
     drawerSlug: null,
+    drawerMode: null, // "problem" | "plan" | null
     drawerCompSort: "win",
+    planTab: "patterns", // "patterns" | "topics" | "next"
   };
 
   // ── Persistent User State (selections, notes & sticky filters) ─
@@ -552,6 +554,7 @@
     ratedOnlyCheck: $("ratedOnlyCheck"),
     kpiTotal: $("kpiTotal"),
     kpiTotalSub: $("kpiTotalSub"),
+    planBtn: $("planBtn"),
     kpiDiffBar: $("kpiDiffBar"),
     kpiEasy: $("kpiEasy"),
     kpiMed: $("kpiMed"),
@@ -597,6 +600,7 @@
     detailDrawer: $("detailDrawer"),
     drawerPrevBtn: $("drawerPrevBtn"),
     drawerNextBtn: $("drawerNextBtn"),
+    drawerHeaderTitle: $("drawerHeaderTitle"),
     drawerCloseBtn: $("drawerCloseBtn"),
     drawerContent: $("drawerContent"),
     toast: $("toast"),
@@ -1083,6 +1087,7 @@
 
     el.kpiTotal.textContent = n.toLocaleString();
     el.kpiTotalSub.textContent = `of ${PROBLEMS.length.toLocaleString()}`;
+    if (el.planBtn) el.planBtn.disabled = n === 0;
     el.kpiEasy.textContent = e.toLocaleString();
     el.kpiMed.textContent = m.toLocaleString();
     el.kpiHard.textContent = h.toLocaleString();
@@ -1565,28 +1570,400 @@
     syncUrlHash();
   }
 
-  // ── Problem Detail Slide-Over Drawer ──────────────────────────
+  // ── Problem Detail & Study Plan Slide-Over Drawer ─────────────
   function openDrawer(slug) {
     const p = PROBLEMS_BY_SLUG.get(slug);
     if (!p) return;
+    state.drawerMode = "problem";
     state.drawerSlug = slug;
+    el.drawerPrevBtn.classList.remove("hidden");
+    el.drawerNextBtn.classList.remove("hidden");
+    el.drawerHeaderTitle.classList.add("hidden");
+    el.detailDrawer.setAttribute("aria-label", "Problem details");
     el.drawerBackdrop.classList.remove("hidden");
     el.detailDrawer.classList.remove("hidden");
     renderDrawer(p);
   }
 
+  function openPlanDrawer() {
+    if (filteredProblems.length === 0) {
+      showToast("No matching problems to build a plan");
+      return;
+    }
+    state.drawerMode = "plan";
+    state.drawerSlug = null;
+    el.drawerPrevBtn.classList.add("hidden");
+    el.drawerNextBtn.classList.add("hidden");
+    el.drawerHeaderTitle.textContent = "Study Plan";
+    el.drawerHeaderTitle.classList.remove("hidden");
+    el.detailDrawer.setAttribute("aria-label", "Study plan");
+    el.drawerBackdrop.classList.remove("hidden");
+    el.detailDrawer.classList.remove("hidden");
+    renderPlanDrawer();
+  }
+
   function closeDrawer() {
+    state.drawerMode = null;
     state.drawerSlug = null;
     el.drawerBackdrop.classList.add("hidden");
     el.detailDrawer.classList.add("hidden");
   }
 
   function stepDrawer(delta) {
-    if (!state.drawerSlug || filteredProblems.length === 0) return;
+    if (state.drawerMode !== "problem" || !state.drawerSlug || filteredProblems.length === 0) return;
     const idx = filteredProblems.findIndex((x) => x.slug === state.drawerSlug);
     if (idx === -1) return;
     const nextIdx = (idx + delta + filteredProblems.length) % filteredProblems.length;
     openDrawer(filteredProblems[nextIdx].slug);
+  }
+
+  function isRecent3m(p) {
+    if (state.compInclude.size === 0) return (p.peak[1] || 0) > 0 || (p.peak[2] || 0) > 0;
+    for (const ci of state.compInclude) {
+      const vals = p.compMap.get(ci);
+      if (vals && ((vals[1] || 0) > 0 || (vals[2] || 0) > 0)) return true;
+    }
+    return false;
+  }
+
+  function getPlanScopeLabel() {
+    const parts = [];
+    if (state.compInclude.size > 0) {
+      const names = [...state.compInclude].map((ci) => COMPANY_NAMES[ci]);
+      const modeTag =
+        state.compInclude.size >= 2
+          ? state.compMode === "all"
+            ? " (∩)"
+            : state.compMode === "xor"
+            ? " (Δ)"
+            : " (∪)"
+          : "";
+      parts.push((names.length <= 2 ? names.join(", ") : `${names.slice(0, 2).join(", ")} +${names.length - 2}`) + modeTag);
+    }
+    if (state.win !== "all") parts.push(WIN_LABELS[state.win]);
+    if (state.access === "paid") parts.push("Paid-Only");
+    else if (state.access === "free") parts.push("Free");
+    if (state.diffs.size > 0) parts.push([...state.diffs].map((d) => DIFF_LABELS[d]).join("/"));
+    return parts.length ? parts.join(" · ") : "All Problems";
+  }
+
+  function buildStudyPlan() {
+    const list = filteredProblems;
+    const patMap = new Map();
+    const topicMap = new Map();
+    const nextCandidates = [];
+    let eCount = 0;
+    let mCount = 0;
+    let hCount = 0;
+    let solvedTotal = 0;
+    let paidTotal = 0;
+
+    const bump = (map, key, p, freq, recent, solved) => {
+      let b = map.get(key);
+      if (!b) {
+        b = {
+          key,
+          count: 0,
+          unsolved: 0,
+          freqSum: 0,
+          recent: 0,
+          diffs: [0, 0, 0],
+          starter: null,
+          starterFreq: -1,
+        };
+        map.set(key, b);
+      }
+      b.count++;
+      b.freqSum += freq;
+      b.diffs[p.diff]++;
+      if (recent) b.recent++;
+      if (!solved) {
+        b.unsolved++;
+        if (freq > b.starterFreq) {
+          b.starterFreq = freq;
+          b.starter = p;
+        }
+      }
+    };
+
+    for (let i = 0; i < list.length; i++) {
+      const p = list[i];
+      const freq = getActiveFreq(p);
+      const recent = isRecent3m(p);
+      const solved = getStatus(p.slug) === "solved";
+      if (p.diff === 0) eCount++;
+      else if (p.diff === 1) mCount++;
+      else hCount++;
+      if (solved) solvedTotal++;
+      if (p.paid) paidTotal++;
+
+      for (let j = 0; j < p.pats.length; j++) {
+        bump(patMap, p.pats[j], p, freq, recent, solved);
+      }
+      for (let j = 0; j < p.tags.length; j++) {
+        bump(topicMap, p.tags[j], p, freq, recent, solved);
+      }
+      if (!solved) {
+        const roi = (0.35 + 0.65 * (freq / 100)) * (recent ? 1.35 : 1) * (0.85 + Math.min(0.4, p.compCount / 100));
+        nextCandidates.push({ p, freq, recent, roi });
+      }
+    }
+
+    const finalize = (map, getName, getKind) => {
+      const arr = [...map.values()].map((b) => {
+        const avgFreq = b.count ? b.freqSum / b.count : 0;
+        const recentRatio = b.count ? b.recent / b.count : 0;
+        const unsolvedRatio = b.count ? b.unsolved / b.count : 0;
+        const score = b.count * (0.45 + 0.55 * (avgFreq / 100)) * (1 + 0.5 * recentRatio) * (0.5 + 0.5 * unsolvedRatio);
+        return {
+          ...b,
+          name: getName(b.key),
+          kind: getKind(b.key),
+          avgFreq,
+          score,
+        };
+      });
+      arr.sort((a, b) => {
+        const aDone = a.unsolved === 0 ? 1 : 0;
+        const bDone = b.unsolved === 0 ? 1 : 0;
+        if (aDone !== bDone) return aDone - bDone;
+        return b.score - a.score || b.count - a.count;
+      });
+      const activeMax = arr.find((x) => x.unsolved > 0)?.score || 1;
+      arr.forEach((item) => {
+        if (item.unsolved === 0) {
+          item.tier = "done";
+          item.tierLabel = "Done";
+          item.barPct = 100;
+        } else {
+          const rel = item.score / activeMax;
+          item.barPct = Math.max(8, Math.round(rel * 100));
+          if (rel >= 0.6) {
+            item.tier = "p1";
+            item.tierLabel = "P1";
+          } else if (rel >= 0.3) {
+            item.tier = "p2";
+            item.tierLabel = "P2";
+          } else {
+            item.tier = "p3";
+            item.tierLabel = "P3";
+          }
+        }
+      });
+      return arr;
+    };
+
+    const patterns = finalize(
+      patMap,
+      (pi) => PATTERN_NAMES[pi],
+      (pi) => PATTERN_DEFS[pi].kind
+    );
+    const topics = finalize(
+      topicMap,
+      (ti) => TOPICS[ti],
+      () => "exact"
+    );
+
+    nextCandidates.sort((a, b) => b.roi - a.roi || b.freq - a.freq || a.p.diff - b.p.diff);
+    return {
+      total: list.length,
+      eCount,
+      mCount,
+      hCount,
+      solvedTotal,
+      paidTotal,
+      patterns,
+      topics,
+      nextUp: nextCandidates.slice(0, 15),
+    };
+  }
+
+  function buildPlanMarkdown(plan, scopeLabel) {
+    const lines = [
+      `# Study Plan — ${scopeLabel}`,
+      "",
+      `- **Problems:** ${plan.total} (Easy ${plan.eCount} · Med ${plan.mCount} · Hard ${plan.hCount}) · Paid-Only: ${plan.paidTotal} · Solved: ${plan.solvedTotal}/${plan.total}`,
+      "- Ranked by count, active frequency, recent 3m trend momentum, and unsolved ROI.",
+      "",
+      "## Priority Patterns",
+      "",
+    ];
+    plan.patterns.slice(0, 12).forEach((it, idx) => {
+      const pref = it.kind === "heuristic" ? "~ " : "";
+      const start = it.starter ? ` — Start: [${it.starter.title}](${it.starter.url})` : "";
+      lines.push(`${idx + 1}. **[${it.tierLabel}] ${pref}${it.name}** — ${it.unsolved}/${it.count} left · avg freq ${it.avgFreq.toFixed(1)} · ${it.recent} in 3m${start}`);
+    });
+    lines.push("", "## Priority Topics", "");
+    plan.topics.slice(0, 12).forEach((it, idx) => {
+      lines.push(`${idx + 1}. **[${it.tierLabel}] ${it.name}** — ${it.unsolved}/${it.count} left · avg freq ${it.avgFreq.toFixed(1)} · ${it.recent} in 3m`);
+    });
+    lines.push("", "## Next Up", "");
+    plan.nextUp.slice(0, 10).forEach((it, idx) => {
+      const p = it.p;
+      lines.push(`${idx + 1}. [${p.id ? "#" + p.id + " " : ""}${p.title}](${p.url}) (${DIFF_LABELS[p.diff]}, freq ${it.freq.toFixed(1)})`);
+    });
+    return lines.join("\n");
+  }
+
+  function renderPlanDrawer() {
+    const plan = buildStudyPlan();
+    const scopeLabel = getPlanScopeLabel();
+
+    const renderBucketList = (items, type) => {
+      if (items.length === 0) {
+        return `<div class="tags-hidden-msg">No ${type} matched in the current filtered set.</div>`;
+      }
+      const shown = items.slice(0, 20);
+      return `<div class="plan-list">
+        ${shown
+          .map((it, idx) => {
+            const pref = type === "patterns" && it.kind === "heuristic" ? "~ " : "";
+            const [e, m, h] = it.diffs;
+            const pct = (v) => (it.count ? (v / it.count) * 100 : 0);
+            const starterHtml = it.starter
+              ? `<button type="button" class="plan-starter" data-plan-open="${esc(it.starter.slug)}">Start: ${it.starter.id ? "#" + it.starter.id + " " : ""}${esc(it.starter.title)} ↗</button>`
+              : "";
+            return `<div class="plan-item" data-plan-filter-type="${type}" data-plan-filter-key="${it.key}">
+              <div class="plan-item-head">
+                <span class="plan-rank">#${idx + 1}</span>
+                <span class="plan-name" title="${esc(pref + it.name)}">${esc(pref + it.name)}</span>
+                <span class="plan-tier ${it.tier}">${it.tierLabel}</span>
+              </div>
+              <div class="plan-bar"><div class="plan-bar-fill ${it.tier === "done" ? "done" : ""}" style="width:${it.barPct}%"></div></div>
+              <div class="plan-metrics">
+                <span><b>${it.unsolved}</b>/${it.count} left</span>
+                <span>freq <b>${it.avgFreq.toFixed(1)}</b></span>
+                ${it.recent ? `<span class="hot"><b>${it.recent}</b> in 3m</span>` : `<span>0 in 3m</span>`}
+                <div class="dir-mix-bar" style="width:52px;height:5px" title="Easy ${e} · Medium ${m} · Hard ${h}">
+                  <div class="e" style="width:${pct(e)}%"></div>
+                  <div class="m" style="width:${pct(m)}%"></div>
+                  <div class="h" style="width:${pct(h)}%"></div>
+                </div>
+              </div>
+              ${starterHtml}
+            </div>`;
+          })
+          .join("")}
+      </div>`;
+    };
+
+    const renderNextUp = () => {
+      if (plan.nextUp.length === 0) {
+        return `<div class="tags-hidden-msg">Every problem in this filter is already solved!</div>`;
+      }
+      return `<div class="plan-list">
+        ${plan.nextUp
+          .map((item) => {
+            const p = item.p;
+            const st = getStatus(p.slug);
+            const firstPat =
+              !state.hideTags && p.pats.length > 0
+                ? `<span class="mini-pill">${esc((PATTERN_DEFS[p.pats[0]].kind === "heuristic" ? "~ " : "") + PATTERN_NAMES[p.pats[0]])}</span>`
+                : "";
+            return `<div class="plan-next-row" data-plan-open="${esc(p.slug)}">
+              <button type="button" class="status-btn ${st}" data-plan-toggle="${esc(p.slug)}" title="Click: solved · right-click: attempted" aria-label="Toggle solved">${statusGlyph(st)}</button>
+              <div class="plan-next-body">
+                <div class="plan-next-title">${p.id ? p.id + ". " : ""}${esc(p.title)}</div>
+                <div class="plan-next-meta">
+                  ${renderDiffPill(p.diff)}
+                  ${p.paid ? lockBadgeHtml() : ""}
+                  <span>freq ${item.freq.toFixed(1)}</span>
+                  ${item.recent ? `<span style="color:var(--easy)">3m trend</span>` : ""}
+                  ${firstPat}
+                </div>
+              </div>
+            </div>`;
+          })
+          .join("")}
+      </div>`;
+    };
+
+    el.drawerContent.innerHTML = `
+      <div class="plan-summary">
+        <div class="plan-summary-top">
+          <div>
+            <div class="plan-summary-title">${plan.total.toLocaleString()} Matching Problems</div>
+            <div class="plan-summary-sub">${esc(scopeLabel)} · E ${plan.eCount} · M ${plan.mCount} · H ${plan.hCount} · Solved ${plan.solvedTotal}/${plan.total}</div>
+          </div>
+          <button type="button" class="btn btn-sm" id="copyPlanBtn">Copy Markdown</button>
+        </div>
+        <div class="plan-note">Prioritized live using problem count, active frequency, recent 3m momentum, and unsolved ROI. Click any pattern/topic to filter your table to it.</div>
+      </div>
+      <div class="plan-tabs" role="tablist" aria-label="Plan breakdown">
+        <button type="button" class="plan-tab ${state.planTab === "patterns" ? "active" : ""}" data-plan-tab="patterns">Patterns (${plan.patterns.length})</button>
+        <button type="button" class="plan-tab ${state.planTab === "topics" ? "active" : ""}" data-plan-tab="topics">Topics (${plan.topics.length})</button>
+        <button type="button" class="plan-tab ${state.planTab === "next" ? "active" : ""}" data-plan-tab="next">Next Up (${plan.nextUp.length})</button>
+      </div>
+      ${
+        state.planTab === "patterns"
+          ? renderBucketList(plan.patterns, "patterns")
+          : state.planTab === "topics"
+          ? renderBucketList(plan.topics, "topics")
+          : renderNextUp()
+      }
+    `;
+
+    $("copyPlanBtn").onclick = async () => {
+      const md = buildPlanMarkdown(plan, scopeLabel);
+      try {
+        await navigator.clipboard.writeText(md);
+        showToast("Study plan copied as Markdown");
+      } catch {
+        downloadBlob(md, "problemManager-study-plan.md", "text/markdown;charset=utf-8");
+        showToast("Downloaded study plan as Markdown");
+      }
+    };
+
+    el.drawerContent.querySelectorAll("[data-plan-tab]").forEach((btn) => {
+      btn.onclick = () => {
+        state.planTab = btn.dataset.planTab;
+        renderPlanDrawer();
+      };
+    });
+
+    el.drawerContent.querySelectorAll("[data-plan-toggle]").forEach((btn) => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        const slug = btn.dataset.planToggle;
+        setStatus(slug, getStatus(slug) === "solved" ? "todo" : "solved");
+        recompute(false);
+        renderPlanDrawer();
+      };
+      btn.oncontextmenu = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const slug = btn.dataset.planToggle;
+        setStatus(slug, getStatus(slug) === "attempted" ? "todo" : "attempted");
+        recompute(false);
+        renderPlanDrawer();
+      };
+    });
+
+    el.drawerContent.querySelectorAll("[data-plan-open]").forEach((node) => {
+      node.onclick = (e) => {
+        if (e.target.closest("[data-plan-toggle]")) return;
+        e.stopPropagation();
+        openDrawer(node.dataset.planOpen);
+      };
+    });
+
+    el.drawerContent.querySelectorAll("[data-plan-filter-key]").forEach((item) => {
+      item.onclick = (e) => {
+        if (e.target.closest("[data-plan-open]")) return;
+        const type = item.dataset.planFilterType;
+        const key = Number(item.dataset.planFilterKey);
+        if (type === "patterns") {
+          state.patExclude.delete(key);
+          state.patInclude.add(key);
+        } else {
+          state.topicExclude.delete(key);
+          state.topicInclude.add(key);
+        }
+        closeDrawer();
+        setView("table");
+        recompute(true);
+      };
+    });
   }
 
   function renderDrawer(p) {
@@ -2582,6 +2959,11 @@
       showToast("All saved data cleared");
     };
 
+    // Study Plan button on Matching Problems KPI card
+    if (el.planBtn) {
+      el.planBtn.onclick = openPlanDrawer;
+    }
+
     // Drawer controls
     el.drawerCloseBtn.onclick = closeDrawer;
     el.drawerBackdrop.onclick = closeDrawer;
@@ -2593,7 +2975,7 @@
       const tag = document.activeElement ? document.activeElement.tagName : "";
       const typing = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
       if (e.key === "Escape") {
-        if (state.drawerSlug) closeDrawer();
+        if (state.drawerMode) closeDrawer();
         else if (el.sidebar.classList.contains("open")) closeSidebar();
         else if (!el.backupMenu.classList.contains("hidden")) el.backupMenu.classList.add("hidden");
         else if (state.zenMode) applyZenMode(false);
@@ -2603,7 +2985,7 @@
         e.preventDefault();
         el.searchInput.focus();
         el.searchInput.select();
-      } else if (state.drawerSlug && !typing) {
+      } else if (state.drawerMode === "problem" && state.drawerSlug && !typing) {
         if (e.key === "ArrowLeft") stepDrawer(-1);
         else if (e.key === "ArrowRight") stepDrawer(1);
       }
