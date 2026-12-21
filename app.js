@@ -302,6 +302,7 @@
     ratingMax: null,
     ratedOnly: false,
     hideTags: false,
+    hideDiff: false,
     zenMode: false,
     sortBy: "companies",
     sortDir: "desc",
@@ -350,6 +351,7 @@
       ratingMax: state.ratingMax,
       ratedOnly: state.ratedOnly,
       hideTags: state.hideTags,
+      hideDiff: state.hideDiff,
       zenMode: state.zenMode,
       sortBy: state.sortBy,
       sortDir: state.sortDir,
@@ -411,6 +413,7 @@
     state.ratingMax = sanitizeNullableNum(prefs.ratingMax);
     if (typeof prefs.ratedOnly === "boolean") state.ratedOnly = prefs.ratedOnly;
     if (typeof prefs.hideTags === "boolean") state.hideTags = prefs.hideTags;
+    if (typeof prefs.hideDiff === "boolean") state.hideDiff = prefs.hideDiff;
     if (typeof prefs.zenMode === "boolean") state.zenMode = prefs.zenMode;
     if (VALID_SORTS.includes(prefs.sortBy)) state.sortBy = prefs.sortBy;
     if (prefs.sortDir === "asc" || prefs.sortDir === "desc") state.sortDir = prefs.sortDir;
@@ -556,6 +559,7 @@
     viewTabs: $("viewTabs"),
     problemToolbarControls: $("problemToolbarControls"),
     hideTagsToggle: $("hideTagsToggle"),
+    hideDiffToggle: $("hideDiffToggle"),
     sortSelect: $("sortSelect"),
     resultSummary: $("resultSummary"),
     tableView: $("tableView"),
@@ -1229,6 +1233,13 @@
     return `<div class="pill-list">${pills}${more}</div>`;
   }
 
+  function renderDiffPill(diff) {
+    if (state.hideDiff) {
+      return `<span class="tags-hidden-msg" title="Difficulty hidden (spoiler-free)">Hidden</span>`;
+    }
+    return `<span class="diff-pill ${DIFF_CLASSES[diff]}">${DIFF_LABELS[diff]}</span>`;
+  }
+
   function renderTableRows(slice) {
     el.tableBody.innerHTML = slice
       .map((p) => {
@@ -1274,7 +1285,7 @@
               </div>
             </div>
           </td>
-          <td class="col-diff"><span class="diff-pill ${dCls}">${DIFF_LABELS[p.diff]}</span></td>
+          <td class="col-diff">${renderDiffPill(p.diff)}</td>
           <td class="col-rating">${ratingHtml}</td>
           <td class="col-acc">${p.acc.toFixed(1)}%</td>
           <td class="col-freq">
@@ -1319,7 +1330,7 @@
             <button type="button" class="star-btn ${bm ? "active" : ""}" data-toggle-bm="${esc(p.slug)}" title="${starLabel}" aria-label="${starLabel}">${bm ? "★" : "☆"}</button>
           </div>
           <div class="prob-card-meta">
-            <span class="diff-pill ${dCls}">${DIFF_LABELS[p.diff]}</span>
+            ${renderDiffPill(p.diff)}
             ${p.paid ? lockBadgeHtml() : ""}
             ${p.catName !== "Algorithms" ? `<span class="cat-badge">${esc(p.catName)}</span>` : ""}
             ${p.rating ? `<span class="rating-pill ${ratingClass(p.rating)}">${p.rating}</span>` : ""}
@@ -1589,7 +1600,7 @@
         </h2>
       </div>
       <div class="drawer-badges">
-        <span class="diff-pill ${dCls}">${DIFF_LABELS[p.diff]}</span>
+        ${renderDiffPill(p.diff)}
         ${p.paid ? lockBadgeHtml() : `<span class="cat-badge">Free</span>`}
         <span class="cat-badge">${esc(p.catName)}</span>
         <span class="cat-badge">Accept ${p.acc.toFixed(1)}%</span>
@@ -1900,6 +1911,7 @@
     el.ratingMax.value = state.ratingMax ?? "";
     el.ratedOnlyCheck.checked = state.ratedOnly;
     el.hideTagsToggle.checked = state.hideTags;
+    el.hideDiffToggle.checked = state.hideDiff;
     el.pageSizeSelect.value = String(state.pageSize);
     el.dirPatKind.value = state.dirPatKind;
     el.dirPatSort.value = state.dirPatSort;
@@ -2227,11 +2239,20 @@
       setView(btn.dataset.view);
     });
 
-    // Hide tags
+    // Hide tags & difficulty
     el.hideTagsToggle.onchange = () => {
       state.hideTags = el.hideTagsToggle.checked;
       saveUserState();
       renderProblemViews();
+    };
+    el.hideDiffToggle.onchange = () => {
+      state.hideDiff = el.hideDiffToggle.checked;
+      saveUserState();
+      renderProblemViews();
+      if (state.drawerSlug) {
+        const cur = PROBLEMS_BY_SLUG.get(state.drawerSlug);
+        if (cur) renderDrawer(cur);
+      }
     };
 
     // Sort select
@@ -2499,6 +2520,7 @@
         /* ignore */
       }
       state.hideTags = false;
+      state.hideDiff = false;
       state.pageSize = 50;
       state.view = "table";
       state.dirPatKind = "all";
@@ -2551,6 +2573,7 @@
         // Keep personal display prefs while letting shared URL hash dictate filters/sort/view
         if (userState.prefs.theme === "dark" || userState.prefs.theme === "light") state.theme = userState.prefs.theme;
         if (typeof userState.prefs.hideTags === "boolean") state.hideTags = userState.prefs.hideTags;
+        if (typeof userState.prefs.hideDiff === "boolean") state.hideDiff = userState.prefs.hideDiff;
         if (typeof userState.prefs.zenMode === "boolean") state.zenMode = userState.prefs.zenMode;
         if (VALID_PAGE_SIZES.includes(Number(userState.prefs.pageSize))) {
           state.pageSize = Number(userState.prefs.pageSize);
