@@ -974,7 +974,12 @@
         const ratingHtml = p.rating
           ? `<span class="rating-pill ${ratingClass(p.rating)}" title="${esc(p.contest)}">${p.rating}</span>`
           : `<span class="rating-none">—</span>`;
-        const statusLabel = st === "solved" ? "Solved — click to mark todo" : st === "attempted" ? "Attempted — click to mark solved" : "Todo — click to mark solved";
+        const statusLabel =
+          st === "solved"
+            ? "Solved — click: todo · right-click: attempted"
+            : st === "attempted"
+            ? "Attempted — click: solved · right-click: todo"
+            : "Todo — click: solved · right-click: attempted";
         const starLabel = bm ? "Remove bookmark" : "Bookmark problem";
 
         return `<tr class="${st === "solved" ? "is-solved" : ""}">
@@ -1026,7 +1031,12 @@
         const bm = isBookmarked(p.slug);
         const f = getActiveFreq(p);
         const dCls = DIFF_CLASSES[p.diff];
-        const statusLabel = st === "solved" ? "Solved — click to mark todo" : "Mark as solved";
+        const statusLabel =
+          st === "solved"
+            ? "Solved — click: todo · right-click: attempted"
+            : st === "attempted"
+            ? "Attempted — click: solved · right-click: todo"
+            : "Todo — click: solved · right-click: attempted";
         const starLabel = bm ? "Remove bookmark" : "Bookmark problem";
         return `<article class="prob-card ${st === "solved" ? "is-solved" : ""}">
           <div class="prob-card-head">
@@ -1852,8 +1862,18 @@
         openDrawer(openBtn.dataset.open);
       }
     };
+    const handleProblemListContextMenu = (e) => {
+      const stBtn = e.target.closest("[data-toggle-status]");
+      if (!stBtn) return;
+      e.preventDefault();
+      const slug = stBtn.dataset.toggleStatus;
+      setStatus(slug, getStatus(slug) === "attempted" ? "todo" : "attempted");
+      recompute(false);
+    };
     el.tableBody.addEventListener("click", handleProblemListClick);
     el.cardsGrid.addEventListener("click", handleProblemListClick);
+    el.tableBody.addEventListener("contextmenu", handleProblemListContextMenu);
+    el.cardsGrid.addEventListener("contextmenu", handleProblemListContextMenu);
 
     // Pagination
     el.pageSizeSelect.onchange = () => {
