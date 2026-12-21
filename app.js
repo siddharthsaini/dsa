@@ -304,6 +304,7 @@
     hideTags: false,
     hideDiff: false,
     zenMode: false,
+    sidebarCollapsed: false,
     sortBy: "companies",
     sortDir: "desc",
     view: "table", // table | cards | patterns | topics | companies
@@ -353,6 +354,7 @@
       hideTags: state.hideTags,
       hideDiff: state.hideDiff,
       zenMode: state.zenMode,
+      sidebarCollapsed: state.sidebarCollapsed,
       sortBy: state.sortBy,
       sortDir: state.sortDir,
       view: state.view,
@@ -415,6 +417,7 @@
     if (typeof prefs.hideTags === "boolean") state.hideTags = prefs.hideTags;
     if (typeof prefs.hideDiff === "boolean") state.hideDiff = prefs.hideDiff;
     if (typeof prefs.zenMode === "boolean") state.zenMode = prefs.zenMode;
+    if (typeof prefs.sidebarCollapsed === "boolean") state.sidebarCollapsed = prefs.sidebarCollapsed;
     if (VALID_SORTS.includes(prefs.sortBy)) state.sortBy = prefs.sortBy;
     if (prefs.sortDir === "asc" || prefs.sortDir === "desc") state.sortDir = prefs.sortDir;
     if (VALID_VIEWS.includes(prefs.view)) state.view = prefs.view;
@@ -514,6 +517,8 @@
     themeIconSun: $("themeIconSun"),
     themeIconMoon: $("themeIconMoon"),
     mobileFilterBtn: $("mobileFilterBtn"),
+    expandSidebarBtn: $("expandSidebarBtn"),
+    collapseSidebarBtn: $("collapseSidebarBtn"),
     closeSidebarBtn: $("closeSidebarBtn"),
     sidebar: $("sidebar"),
     sidebarBackdrop: $("sidebarBackdrop"),
@@ -1263,7 +1268,7 @@
             : "Todo — click: solved · right-click: attempted";
         const starLabel = bm ? "Remove bookmark" : "Bookmark problem";
 
-        return `<tr class="${st === "solved" ? "is-solved" : ""}">
+        return `<tr class="${st === "solved" ? "is-solved" : ""}" data-row-slug="${esc(p.slug)}">
           <td class="col-status">
             <button type="button" class="status-btn ${st}" data-toggle-status="${esc(p.slug)}" title="${statusLabel}" aria-label="${statusLabel}">${statusGlyph(st)}</button>
           </td>
@@ -1319,7 +1324,7 @@
             ? "Attempted — click: solved · right-click: todo"
             : "Todo — click: solved · right-click: attempted";
         const starLabel = bm ? "Remove bookmark" : "Bookmark problem";
-        return `<article class="prob-card ${st === "solved" ? "is-solved" : ""}">
+        return `<article class="prob-card ${st === "solved" ? "is-solved" : ""}" data-row-slug="${esc(p.slug)}">
           <div class="prob-card-head">
             <div class="prob-card-title-row">
               <button type="button" class="status-btn ${st}" data-toggle-status="${esc(p.slug)}" title="${statusLabel}" aria-label="${statusLabel}">${statusGlyph(st)}</button>
@@ -1983,6 +1988,12 @@
     if (initialized) saveUserState();
   }
 
+  function applySidebarCollapsed(collapsed) {
+    state.sidebarCollapsed = Boolean(collapsed);
+    document.documentElement.classList.toggle("sidebar-collapsed", state.sidebarCollapsed);
+    if (initialized) saveUserState();
+  }
+
   // ── Wire Events ───────────────────────────────────────────────
   function bindEvents() {
     // Theme
@@ -2001,6 +2012,8 @@
     };
     el.closeSidebarBtn.onclick = closeSidebar;
     el.sidebarBackdrop.onclick = closeSidebar;
+    el.collapseSidebarBtn.onclick = () => applySidebarCollapsed(true);
+    el.expandSidebarBtn.onclick = () => applySidebarCollapsed(false);
 
     // Access segmented switch
     el.accessSegment.addEventListener("click", (e) => {
@@ -2316,6 +2329,13 @@
       const openBtn = e.target.closest("[data-open]");
       if (openBtn) {
         openDrawer(openBtn.dataset.open);
+        return;
+      }
+      if (e.target.closest("a, button, input, select, textarea")) return;
+      if (window.getSelection && window.getSelection().toString()) return;
+      const row = e.target.closest("[data-row-slug]");
+      if (row) {
+        openDrawer(row.dataset.rowSlug);
       }
     };
     const handleProblemListContextMenu = (e) => {
@@ -2495,6 +2515,7 @@
           applyPrefsObject(parsed.prefs);
           applyTheme(state.theme);
           applyZenMode(state.zenMode);
+          applySidebarCollapsed(state.sidebarCollapsed);
           syncControlsFromState();
         }
         saveUserState();
@@ -2529,6 +2550,7 @@
       state.dirCompSort = "total:desc";
       applyTheme("dark");
       applyZenMode(false);
+      applySidebarCollapsed(false);
       clearAllFilters();
       setView("table");
       showToast("All saved data cleared");
@@ -2575,6 +2597,9 @@
         if (typeof userState.prefs.hideTags === "boolean") state.hideTags = userState.prefs.hideTags;
         if (typeof userState.prefs.hideDiff === "boolean") state.hideDiff = userState.prefs.hideDiff;
         if (typeof userState.prefs.zenMode === "boolean") state.zenMode = userState.prefs.zenMode;
+        if (typeof userState.prefs.sidebarCollapsed === "boolean") {
+          state.sidebarCollapsed = userState.prefs.sidebarCollapsed;
+        }
         if (VALID_PAGE_SIZES.includes(Number(userState.prefs.pageSize))) {
           state.pageSize = Number(userState.prefs.pageSize);
         }
@@ -2599,6 +2624,7 @@
     }
     applyTheme(state.theme);
     applyZenMode(state.zenMode);
+    applySidebarCollapsed(state.sidebarCollapsed);
 
     el.segCountAll.textContent = DATA.meta.totalProblems.toLocaleString();
     el.segCountPaid.textContent = DATA.meta.paidOnlyCount.toLocaleString();
