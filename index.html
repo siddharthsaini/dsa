@@ -154,15 +154,16 @@
           <div class="filter-group">
             <div class="filter-label">
               <span>Companies <span id="companySelCount" class="badge-mini hidden">0</span></span>
-              <div class="mode-switch" id="companyModeSwitch" title="Match ANY or ALL selected companies">
-                <button class="mode-btn active" data-mode="any">ANY</button>
-                <button class="mode-btn" data-mode="all">ALL</button>
-              </div>
             </div>
             <div class="mini-search">
               <input id="companySearch" type="search" placeholder="Filter 470 companies…" autocomplete="off" spellcheck="false">
             </div>
             <div id="companyList" class="facet-list" role="group" aria-label="Company filters"></div>
+            <div class="set-op-row" id="companyModeSwitch" role="group" aria-label="Company set mode (default is Union when neither is active)">
+              <button type="button" class="set-op-btn" data-mode="all" aria-pressed="false" title="Intersection: problems asked at ALL selected companies (click again for Union)">∩ Common</button>
+              <button type="button" class="set-op-btn" data-mode="xor" aria-pressed="false" title="Except Intersection (Union − Intersection): asked at some selected company, NOT all (click again for Union)">Δ Exclusive</button>
+            </div>
+            <div id="companyModeHint" class="set-op-hint hidden"></div>
           </div>
 
           <!-- Patterns -->

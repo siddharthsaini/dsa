@@ -390,7 +390,7 @@
     if (Array.isArray(prefs.compNames)) {
       state.compInclude = new Set(prefs.compNames.map((n) => COMP_TO_IDX.get(n)).filter((x) => x !== undefined));
     }
-    if (prefs.compMode === "any" || prefs.compMode === "all") state.compMode = prefs.compMode;
+    if (["any", "all", "xor"].includes(prefs.compMode)) state.compMode = prefs.compMode;
     if (Array.isArray(prefs.patNames)) {
       state.patInclude = new Set(prefs.patNames.map((n) => PAT_TO_IDX.get(n)).filter((x) => x !== undefined));
     }
@@ -529,6 +529,7 @@
     windowFilter: $("windowFilter"),
     categoryFilter: $("categoryFilter"),
     companyModeSwitch: $("companyModeSwitch"),
+    companyModeHint: $("companyModeHint"),
     companySelCount: $("companySelCount"),
     companySearch: $("companySearch"),
     companyList: $("companyList"),
@@ -726,21 +727,21 @@
     }
 
     if (!skipComp && state.compInclude.size > 0) {
+      let hitCount = 0;
+      for (const ci of state.compInclude) {
+        const vals = p.compMap.get(ci);
+        if (vals && (state.win === "all" || vals[wi] > 0)) hitCount++;
+      }
       if (state.compMode === "all") {
-        for (const ci of state.compInclude) {
-          const vals = p.compMap.get(ci);
-          if (!vals || (state.win !== "all" && vals[wi] <= 0)) return false;
+        if (hitCount !== state.compInclude.size) return false;
+      } else if (state.compMode === "xor") {
+        if (state.compInclude.size >= 2) {
+          if (hitCount === 0 || hitCount === state.compInclude.size) return false;
+        } else if (hitCount === 0) {
+          return false;
         }
       } else {
-        let matched = false;
-        for (const ci of state.compInclude) {
-          const vals = p.compMap.get(ci);
-          if (vals && (state.win === "all" || vals[wi] > 0)) {
-            matched = true;
-            break;
-          }
-        }
-        if (!matched) return false;
+        if (hitCount === 0) return false;
       }
     }
 
@@ -936,6 +937,19 @@
     el.companySelCount.textContent = String(state.compInclude.size);
     el.companySelCount.classList.toggle("hidden", state.compInclude.size === 0);
 
+    if (el.companyModeHint) {
+      if (state.compMode === "xor" && state.compInclude.size < 2) {
+        el.companyModeHint.textContent = "Select 2+ companies to exclude overlap.";
+        el.companyModeHint.classList.remove("hidden");
+      } else if (state.compMode === "all" && state.compInclude.size < 2) {
+        el.companyModeHint.textContent = "Select 2+ companies to show overlap.";
+        el.companyModeHint.classList.remove("hidden");
+      } else {
+        el.companyModeHint.textContent = "";
+        el.companyModeHint.classList.add("hidden");
+      }
+    }
+
     const q = state.compSearch.trim().toLowerCase();
     const indices = [];
     for (let i = 0; i < COMPANIES.length; i++) {
@@ -1100,6 +1114,11 @@
     state.diffs.forEach((d) => add(DIFF_LABELS[d], `diff:${d}`));
     state.cats.forEach((ci) => add(`Category: ${CATEGORIES[ci]}`, `cat:${ci}`));
     state.compInclude.forEach((ci) => add(COMPANY_NAMES[ci], `comp:${ci}`));
+    if (state.compInclude.size >= 2 && state.compMode === "all") {
+      add("Companies: ∩ Common", "cmode");
+    } else if (state.compInclude.size >= 2 && state.compMode === "xor") {
+      add("Companies: Δ Exclusive", "cmode");
+    }
     state.patInclude.forEach((pi) => {
       const prefix = PATTERN_DEFS[pi].kind === "heuristic" ? "~ " : "";
       add(`Pattern: ${prefix}${PATTERN_NAMES[pi]}`, `pat:${pi}`);
@@ -1815,7 +1834,7 @@
     if (state.diffs.size) params.set("diff", [...state.diffs].join(","));
     if (state.cats.size) params.set("cat", [...state.cats].map((ci) => CATEGORIES[ci]).join(","));
     if (state.compInclude.size) params.set("co", [...state.compInclude].map((ci) => COMPANY_NAMES[ci]).join(","));
-    if (state.compMode === "all") params.set("cmode", "all");
+    if (state.compMode !== "any") params.set("cmode", state.compMode);
     if (state.patInclude.size) params.set("pat", [...state.patInclude].map((pi) => PATTERN_NAMES[pi]).join(","));
     if (state.patExclude.size) params.set("xpat", [...state.patExclude].map((pi) => PATTERN_NAMES[pi]).join(","));
     if (state.patMode === "all") params.set("pmode", "all");
@@ -1869,7 +1888,7 @@
     }
     if (p.get("cat")) state.cats = resolveNameOrIdxList(p.get("cat"), CAT_TO_IDX, CATEGORIES.length);
     if (p.get("co")) state.compInclude = resolveNameOrIdxList(p.get("co"), COMP_TO_IDX, COMPANIES.length);
-    if (p.get("cmode") === "all" || p.get("cmode") === "any") state.compMode = p.get("cmode");
+    if (["any", "all", "xor"].includes(p.get("cmode"))) state.compMode = p.get("cmode");
     if (p.get("pat")) state.patInclude = resolveNameOrIdxList(p.get("pat"), PAT_TO_IDX, PATTERN_NAMES.length);
     if (p.get("xpat")) state.patExclude = resolveNameOrIdxList(p.get("xpat"), PAT_TO_IDX, PATTERN_NAMES.length);
     if (p.get("pmode") === "all" || p.get("pmode") === "any") state.patMode = p.get("pmode");
@@ -1903,7 +1922,11 @@
     });
     el.statusFilter.querySelectorAll(".chip").forEach((b) => b.classList.toggle("active", b.dataset.status === state.status));
     el.windowFilter.querySelectorAll(".chip").forEach((b) => b.classList.toggle("active", b.dataset.win === state.win));
-    el.companyModeSwitch.querySelectorAll(".mode-btn").forEach((b) => b.classList.toggle("active", b.dataset.mode === state.compMode));
+    el.companyModeSwitch.querySelectorAll("[data-mode]").forEach((b) => {
+      const a = b.dataset.mode === state.compMode;
+      b.classList.toggle("active", a);
+      b.setAttribute("aria-pressed", String(a));
+    });
     el.patternModeSwitch.querySelectorAll(".mode-btn").forEach((b) => b.classList.toggle("active", b.dataset.mode === state.patMode));
     el.patternKindFilter.querySelectorAll(".pat-kind-btn").forEach((b) => b.classList.toggle("active", b.dataset.kind === state.patKind));
     el.topicModeSwitch.querySelectorAll(".mode-btn").forEach((b) => b.classList.toggle("active", b.dataset.mode === state.topicMode));
@@ -2092,7 +2115,9 @@
     el.companyModeSwitch.addEventListener("click", (e) => {
       const btn = e.target.closest("[data-mode]");
       if (!btn) return;
-      state.compMode = btn.dataset.mode;
+      const mode = btn.dataset.mode;
+      // Clicking the active button toggles back to default Union ("any")
+      state.compMode = state.compMode === mode ? "any" : mode;
       syncControlsFromState();
       recompute(true);
     });
@@ -2230,6 +2255,7 @@
       else if (key.startsWith("diff:")) state.diffs.delete(Number(key.slice(5)));
       else if (key.startsWith("cat:")) state.cats.delete(Number(key.slice(4)));
       else if (key.startsWith("comp:")) state.compInclude.delete(Number(key.slice(5)));
+      else if (key === "cmode") state.compMode = "any";
       else if (key.startsWith("pat:")) state.patInclude.delete(Number(key.slice(4)));
       else if (key.startsWith("xpat:")) state.patExclude.delete(Number(key.slice(5)));
       else if (key.startsWith("topic:")) state.topicInclude.delete(Number(key.slice(6)));
