@@ -1,4 +1,4 @@
-/* Lightweight zero-dependency Markdown Live-Preview & Raw Notepad */
+/* Lightweight zero-dependency Markdown Viewer & Notepad */
 (function () {
   "use strict";
 
@@ -106,11 +106,11 @@
     if (rows.length < 2) return esc(raw);
     const header = rows[0];
     const body = rows.slice(2);
-    return `<table class="md-table"><thead><tr>${header
+    return `<div class="md-table-wrap"><table class="md-table"><thead><tr>${header
       .map((c) => `<th>${renderInline(c)}</th>`)
       .join("")}</tr></thead><tbody>${body
       .map((r) => `<tr>${header.map((_h, ci) => `<td>${renderInline(r[ci] || "")}</td>`).join("")}</tr>`)
-      .join("")}</tbody></table>`;
+      .join("")}</tbody></table></div>`;
   }
 
   function renderBlockHtml(block, blockIdx) {
@@ -134,19 +134,16 @@
       return `<div class="md-empty">&nbsp;</div>`;
     }
 
-    // Horizontal rule
     if (/^\s*(?:---+|___+|\*\*\*+)\s*$/.test(raw)) {
       return `<hr class="md-hr">`;
     }
 
-    // Headings
     const hMatch = raw.match(/^(#{1,3})\s+(.*)$/);
     if (hMatch) {
       const lvl = hMatch[1].length;
       return `<div class="md-h md-h${lvl}">${renderInline(hMatch[2]) || "&nbsp;"}</div>`;
     }
 
-    // Task checklist
     const taskMatch = raw.match(/^(\s*)[-*]\s+\[([ xX])\]\s*(.*)$/);
     if (taskMatch) {
       const indentPx = Math.min(4, Math.floor(taskMatch[1].length / 2)) * 20;
@@ -159,27 +156,41 @@
       </div>`;
     }
 
-    // Bullet list
     const ulMatch = raw.match(/^(\s*)[-*]\s+(.*)$/);
     if (ulMatch) {
       const indentPx = Math.min(4, Math.floor(ulMatch[1].length / 2)) * 20;
       return `<div class="md-li md-ul" style="padding-left:${indentPx}px"><span class="md-bullet">•</span><span class="md-li-text">${renderInline(ulMatch[2])}</span></div>`;
     }
 
-    // Ordered list
     const olMatch = raw.match(/^(\s*)(\d+)\.\s+(.*)$/);
     if (olMatch) {
       const indentPx = Math.min(4, Math.floor(olMatch[1].length / 2)) * 20;
       return `<div class="md-li md-ol" style="padding-left:${indentPx}px"><span class="md-ol-num">${esc(olMatch[2])}.</span><span class="md-li-text">${renderInline(olMatch[3])}</span></div>`;
     }
 
-    // Blockquote
     const bqMatch = raw.match(/^>\s?(.*)$/);
     if (bqMatch) {
       return `<div class="md-quote">${renderInline(bqMatch[1]) || "&nbsp;"}</div>`;
     }
 
     return `<div class="md-p">${renderInline(raw)}</div>`;
+  }
+
+  function renderMarkdown(text) {
+    const blocks = parseBlocks(text);
+    return blocks.map((b, idx) => renderBlockHtml(b, idx)).join("");
+  }
+
+  function toggleTaskAtBlock(text, blockIdx) {
+    const blocks = parseBlocks(text);
+    const b = blocks[blockIdx];
+    if (!b || b.kind !== "line") return text;
+    const next = b.raw.replace(/^(\s*[-*]\s+\[)([ xX])(\])/, (_m, p1, ch, p3) =>
+      `${p1}${ch.toLowerCase() === "x" ? " " : "x"}${p3}`
+    );
+    if (next === b.raw) return text;
+    b.raw = next;
+    return blocks.map((blk) => blk.raw).join("\n");
   }
 
   function countWords(txt) {
@@ -202,55 +213,195 @@
     return m ? m[1].length : 0;
   }
 
-  function applyTextareaEdit(ta, nextValue, selStart, selEnd) {
-    ta.focus();
-    ta.value = nextValue;
-    ta.setSelectionRange(selStart, selEnd);
-    ta.dispatchEvent(new Event("input", { bubbles: true }));
-  }
-
   function getActiveLineBounds(val, pos) {
-    const start = val.lastIndexOf("\n", Math.max(0, pos - 1)) + 1;
-    let end = val.indexOf("\n", pos);
+    const p = Math.max(0, Math.min(val.length, pos));
+    const start = p === 0 ? 0 : val.lastIndexOf("\n", p - 1) + 1;
+    let end = val.indexOf("\n", p);
     if (end === -1) end = val.length;
     return { start, end, line: val.slice(start, end) };
   }
 
-  function toggleLinePrefix(ta, prefix, replaceRegex) {
-    const val = ta.value;
-    const { start, end, line } = getActiveLineBounds(val, ta.selectionStart);
-    let nextLine;
-    if (line.startsWith(prefix)) {
-      nextLine = line.slice(prefix.length);
-    } else if (replaceRegex && replaceRegex.test(line)) {
-      nextLine = line.replace(replaceRegex, prefix);
-    } else {
-      nextLine = prefix + line;
-    }
-    const delta = nextLine.length - line.length;
-    const nextVal = val.slice(0, start) + nextLine + val.slice(end);
-    const nextPos = Math.max(start, ta.selectionEnd + delta);
-    applyTextareaEdit(ta, nextVal, nextPos, nextPos);
+  function getSelectedLineRange(val, selStart, selEnd) {
+    const s = Math.max(0, Math.min(val.length, selStart));
+    const e = Math.max(s, Math.min(val.length, selEnd));
+    const start = s === 0 ? 0 : val.lastIndexOf("\n", s - 1) + 1;
+    const effEnd = e > s && val[e - 1] === "\n" ? e - 1 : e;
+    let end = val.indexOf("\n", Math.max(start, effEnd));
+    if (end === -1) end = val.length;
+    return { start, end, slice: val.slice(start, end) };
   }
+
+  function applyTextareaEdit(ta, nextValue, selStart, selEnd) {
+    ta.focus();
+    if (ta.value !== nextValue) {
+      let usedExec = false;
+      try {
+        ta.setSelectionRange(0, ta.value.length);
+        usedExec = document.execCommand("insertText", false, nextValue);
+      } catch (_err) {
+        usedExec = false;
+      }
+      if (!usedExec || ta.value !== nextValue) {
+        ta.value = nextValue;
+        ta.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    }
+    const maxLen = ta.value.length;
+    ta.setSelectionRange(
+      Math.max(0, Math.min(maxLen, selStart)),
+      Math.max(0, Math.min(maxLen, selEnd))
+    );
+    ta.dispatchEvent(new Event("keyup"));
+  }
+
+  function toggleHeadingPrefix(ta, level) {
+    const prefix = "#".repeat(level) + " ";
+    const val = ta.value;
+    const collapsed = ta.selectionStart === ta.selectionEnd;
+    const { start, end, slice } = getSelectedLineRange(val, ta.selectionStart, ta.selectionEnd);
+    const lines = slice.split("\n");
+    const targets = [];
+    lines.forEach((line, i) => {
+      if (line.trim() !== "") targets.push(i);
+    });
+    if (targets.length === 0) targets.push(0);
+
+    const allHave = targets.every((i) => lines[i].startsWith(prefix));
+    targets.forEach((i) => {
+      if (allHave) {
+        lines[i] = lines[i].slice(prefix.length);
+      } else if (/^#{1,3}\s+/.test(lines[i])) {
+        lines[i] = lines[i].replace(/^#{1,3}\s+/, prefix);
+      } else {
+        lines[i] = prefix + lines[i];
+      }
+    });
+
+    const nextSlice = lines.join("\n");
+    const nextVal = val.slice(0, start) + nextSlice + val.slice(end);
+    if (collapsed && lines.length === 1) {
+      const nextPos = Math.max(start, ta.selectionEnd + (nextSlice.length - slice.length));
+      applyTextareaEdit(ta, nextVal, nextPos, nextPos);
+    } else {
+      applyTextareaEdit(ta, nextVal, start, start + nextSlice.length);
+    }
+  }
+
+  const OTHER_BLOCK_PREFIX_RE = /^(\s*)([-*]\s+\[[ xX]\]\s+|[-*]\s+|\d+\.\s+|>\s?)/;
+
+  function toggleListPrefix(ta, kind) {
+    const val = ta.value;
+    const collapsed = ta.selectionStart === ta.selectionEnd;
+    const { start, end, slice } = getSelectedLineRange(val, ta.selectionStart, ta.selectionEnd);
+    const lines = slice.split("\n");
+    const targets = [];
+    lines.forEach((line, i) => {
+      if (line.trim() !== "") targets.push(i);
+    });
+    if (targets.length === 0) targets.push(0);
+
+    const matchRe =
+      kind === "ul"
+        ? /^(\s*)[-*]\s+(?!\[[ xX]\]\s)/
+        : kind === "ol"
+        ? /^(\s*)\d+\.\s+/
+        : kind === "task"
+        ? /^(\s*)[-*]\s+\[[ xX]\]\s+/
+        : /^(\s*)>\s?/;
+
+    const allHave = targets.every((i) => matchRe.test(lines[i]));
+    let num = 1;
+    targets.forEach((i) => {
+      const line = lines[i];
+      if (allHave) {
+        lines[i] = line.replace(matchRe, "$1");
+      } else {
+        const prefix =
+          kind === "ul" ? "- " : kind === "ol" ? `${num++}. ` : kind === "task" ? "- [ ] " : "> ";
+        if (OTHER_BLOCK_PREFIX_RE.test(line)) {
+          lines[i] = line.replace(OTHER_BLOCK_PREFIX_RE, `$1${prefix}`);
+        } else {
+          const indent = (line.match(/^(\s*)/) || ["", ""])[1];
+          lines[i] = indent + prefix + line.slice(indent.length);
+        }
+      }
+    });
+
+    const nextSlice = lines.join("\n");
+    const nextVal = val.slice(0, start) + nextSlice + val.slice(end);
+    if (collapsed && lines.length === 1) {
+      const nextPos = Math.max(start, ta.selectionEnd + (nextSlice.length - slice.length));
+      applyTextareaEdit(ta, nextVal, nextPos, nextPos);
+    } else {
+      applyTextareaEdit(ta, nextVal, start, start + nextSlice.length);
+    }
+  }
+
+  function isInlineWrapped(str, before, after) {
+    if (str.length < before.length + after.length) return false;
+    if (!str.startsWith(before) || !str.endsWith(after)) return false;
+    if (before === "*" && after === "*") {
+      const multiStart = str.startsWith("**") && !str.startsWith("***");
+      const multiEnd = str.endsWith("**") && !str.endsWith("***");
+      if (multiStart || multiEnd) return false;
+    }
+    return true;
+  }
+
+  const INLINE_LINE_PREFIX_RE = /^(\s*(?:#{1,3}\s+|[-*]\s+\[[ xX]\]\s+|[-*]\s+|\d+\.\s+|>\s?)?)(.*)$/;
 
   function wrapSelection(ta, before, after, placeholder) {
     const s = ta.selectionStart;
     const e = ta.selectionEnd;
     const val = ta.value;
     const selected = val.slice(s, e);
-    if (
-      selected.length >= before.length + after.length &&
-      selected.startsWith(before) &&
-      selected.endsWith(after)
-    ) {
+
+    // Multi-line selection (e.g. Cmd/Ctrl+A or drag across rows): wrap/unwrap per line
+    if (selected.includes("\n")) {
+      const range = getSelectedLineRange(val, s, e);
+      const lines = range.slice.split("\n");
+      const parts = lines.map((line) => {
+        const m = line.match(INLINE_LINE_PREFIX_RE);
+        return { prefix: m[1], body: m[2] };
+      });
+      const targets = [];
+      parts.forEach((pt, i) => {
+        if (pt.body.trim() !== "") targets.push(i);
+      });
+      if (targets.length === 0) return;
+
+      const allWrapped = targets.every((i) => isInlineWrapped(parts[i].body, before, after));
+      targets.forEach((i) => {
+        const b = parts[i].body;
+        if (allWrapped) {
+          parts[i].body = b.slice(before.length, b.length - after.length);
+        } else if (!isInlineWrapped(b, before, after)) {
+          parts[i].body = before + b + after;
+        }
+      });
+
+      const nextSlice = parts.map((pt) => pt.prefix + pt.body).join("\n");
+      const nextVal = val.slice(0, range.start) + nextSlice + val.slice(range.end);
+      applyTextareaEdit(ta, nextVal, range.start, range.start + nextSlice.length);
+      return;
+    }
+
+    // Single-line selection or collapsed cursor
+    if (isInlineWrapped(selected, before, after)) {
       const inner = selected.slice(before.length, selected.length - after.length);
       applyTextareaEdit(ta, val.slice(0, s) + inner + val.slice(e), s, s + inner.length);
       return;
     }
-    if (
-      val.slice(Math.max(0, s - before.length), s) === before &&
-      val.slice(e, e + after.length) === after
-    ) {
+    const leftMatch = val.slice(Math.max(0, s - before.length), s) === before;
+    const rightMatch = val.slice(e, e + after.length) === after;
+    const isItalicTrap =
+      before === "*" &&
+      after === "*" &&
+      val.slice(Math.max(0, s - 2), s) === "**" &&
+      val.slice(Math.max(0, s - 3), s) !== "***" &&
+      val.slice(e, e + 2) === "**" &&
+      val.slice(e, e + 3) !== "***";
+    if (leftMatch && rightMatch && !isItalicTrap) {
       const nextVal = val.slice(0, s - before.length) + selected + val.slice(e + after.length);
       applyTextareaEdit(ta, nextVal, s - before.length, e - before.length);
       return;
@@ -261,18 +412,74 @@
     applyTextareaEdit(ta, nextVal, s + before.length, s + before.length + inner.length);
   }
 
+  function indentSelection(ta, outdent) {
+    const val = ta.value;
+    const s = ta.selectionStart;
+    const e = ta.selectionEnd;
+    const { start, end, slice } = getSelectedLineRange(val, s, e);
+    const lines = slice.split("\n");
+    let firstDelta = 0;
+    let totalDelta = 0;
+    const nextLines = lines.map((line, idx) => {
+      if (outdent) {
+        if (line.startsWith("  ")) {
+          if (idx === 0) firstDelta = -2;
+          totalDelta -= 2;
+          return line.slice(2);
+        }
+        if (line.startsWith(" ")) {
+          if (idx === 0) firstDelta = -1;
+          totalDelta -= 1;
+          return line.slice(1);
+        }
+        return line;
+      }
+      if (idx === 0) firstDelta = 2;
+      totalDelta += 2;
+      return "  " + line;
+    });
+    const nextSlice = nextLines.join("\n");
+    if (nextSlice === slice) return;
+    const nextVal = val.slice(0, start) + nextSlice + val.slice(end);
+    if (s === e) {
+      const nextPos = Math.max(start, s + firstDelta);
+      applyTextareaEdit(ta, nextVal, nextPos, nextPos);
+    } else {
+      applyTextareaEdit(ta, nextVal, Math.max(start, s + firstDelta), Math.max(start, e + totalDelta));
+    }
+  }
+
+  function computeListContinuation(line) {
+    const taskM = line.match(/^(\s*)([-*]\s+\[[ xX]\]\s+)(.*)$/);
+    if (taskM) {
+      if (taskM[3].trim() === "") return { clear: true };
+      return { prefix: `${taskM[1]}- [ ] ` };
+    }
+    const ulM = line.match(/^(\s*)([-*]\s+)(.*)$/);
+    if (ulM) {
+      if (ulM[3].trim() === "") return { clear: true };
+      return { prefix: `${ulM[1]}- ` };
+    }
+    const olM = line.match(/^(\s*)(\d+)\.\s+(.*)$/);
+    if (olM) {
+      if (olM[3].trim() === "") return { clear: true };
+      return { prefix: `${olM[1]}${Number(olM[2]) + 1}. ` };
+    }
+    const bqM = line.match(/^(\s*>\s?)(.*)$/);
+    if (bqM) {
+      if (bqM[2].trim() === "") return { clear: true };
+      return { prefix: `${bqM[1]}` };
+    }
+    return null;
+  }
+
   function mount(container, opts) {
     let rawText = String(opts.value || "");
-    let mode = opts.mode === "raw" ? "raw" : "live";
     let fontSize = Number(opts.fontSize) || 15;
-    let activeBlockIdx = null;
+    let previewMode = false;
     let activeTextarea = null;
-    let isRendering = false;
-    let renderToken = 0;
     let destroyed = false;
-
-    const blocksFromRaw = () => parseBlocks(rawText);
-    let blocks = blocksFromRaw();
+    let resizeObserver = null;
 
     container.innerHTML = `
       <div class="md-notepad">
@@ -321,11 +528,11 @@
           <span class="md-tb-sep"></span>
           <div class="md-tb-group md-font-group">
             <button type="button" class="md-tb-btn" data-cmd="font-dec" title="Decrease font size">−</button>
-            <span class="md-font-val" id="mdFontVal">${fontSize}</span>
+            <span class="md-font-val">${fontSize}</span>
             <button type="button" class="md-tb-btn" data-cmd="font-inc" title="Increase font size">+</button>
           </div>
           <div class="md-tb-right">
-            <button type="button" class="md-tb-btn md-mode-btn" data-cmd="toggle-raw" title="Toggle Raw Markdown / Live Preview">#</button>
+            <button type="button" class="md-tb-btn md-mode-btn" data-cmd="toggle-preview" title="Preview rendered Markdown" aria-pressed="false">#</button>
           </div>
         </div>
         <div class="md-body" style="--md-font-size:${fontSize}px"></div>
@@ -346,16 +553,23 @@
     const toolbar = root.querySelector(".md-toolbar");
     const bodyEl = root.querySelector(".md-body");
     const fontValEl = root.querySelector(".md-font-val");
-    const modeBtn = root.querySelector("[data-cmd='toggle-raw']");
+    const previewBtn = root.querySelector("[data-cmd='toggle-preview']");
     const wordsEl = root.querySelector(".md-status-words");
     const charsEl = root.querySelector(".md-status-chars");
     const posEl = root.querySelector(".md-status-pos");
     const saveEl = root.querySelector(".md-status-save");
 
+    function disconnectObserver() {
+      if (resizeObserver) {
+        resizeObserver.disconnect();
+        resizeObserver = null;
+      }
+    }
+
     function updateToolbarHeadingHighlight(lineText) {
       const lvl = detectHeadingLevel(lineText);
       toolbar.querySelectorAll("[data-cmd='h1'],[data-cmd='h2'],[data-cmd='h3']").forEach((btn) => {
-        btn.classList.toggle("active", btn.dataset.cmd === `h${lvl}`);
+        btn.classList.toggle("active", !previewMode && btn.dataset.cmd === `h${lvl}`);
       });
     }
 
@@ -363,7 +577,7 @@
       const w = countWords(rawText);
       wordsEl.textContent = `${w} ${w === 1 ? "word" : "words"}`;
       charsEl.textContent = `${rawText.length} ${rawText.length === 1 ? "character" : "characters"}`;
-      posEl.textContent = `Ln ${ln || 1}, Col ${col || 1}`;
+      posEl.textContent = previewMode ? "Preview" : `Ln ${ln || 1}, Col ${col || 1}`;
       updateToolbarHeadingHighlight(lineText || "");
     }
 
@@ -372,23 +586,113 @@
       saveEl.classList.toggle("saving", Boolean(isSaving));
     }
 
-    function syncRawFromBlocks() {
-      rawText = blocks.map((b) => b.raw).join("\n");
-      let ln = 1;
-      blocks.forEach((b) => {
-        b.startLine = ln;
-        b.lineCount = b.raw.split("\n").length;
-        ln += b.lineCount;
+    function renderPreviewPane() {
+      disconnectObserver();
+      activeTextarea = null;
+      previewBtn.classList.add("active");
+      previewBtn.setAttribute("aria-pressed", "true");
+      previewBtn.title = "Back to Markdown editor";
+      bodyEl.innerHTML = `<div class="md-preview-inline">${
+        rawText.trim()
+          ? renderMarkdown(rawText)
+          : `<div class="md-empty-msg">Nothing to preview yet — click # to write notes.</div>`
+      }</div>`;
+      updateStats(1, 1, "");
+    }
+
+    function renderEditorPane(focusPos) {
+      disconnectObserver();
+      previewBtn.classList.remove("active");
+      previewBtn.setAttribute("aria-pressed", "false");
+      previewBtn.title = "Preview rendered Markdown";
+      bodyEl.innerHTML = `
+        <div class="md-editor-wrap">
+          <div class="md-editor-gutter" aria-hidden="true"></div>
+          <div class="md-editor-area">
+            <div class="md-editor-active-line" aria-hidden="true"></div>
+            <div class="md-line-mirror" aria-hidden="true"></div>
+            <textarea class="md-textarea" spellcheck="true" placeholder="Write Markdown notes here… (# heading, **bold**, - [ ] checklist, \`\`\`code\`\`\`)"></textarea>
+          </div>
+        </div>
+      `;
+      const gutter = bodyEl.querySelector(".md-editor-gutter");
+      const activeBand = bodyEl.querySelector(".md-editor-active-line");
+      const mirror = bodyEl.querySelector(".md-line-mirror");
+      const ta = bodyEl.querySelector(".md-textarea");
+      activeTextarea = ta;
+      ta.value = rawText;
+
+      let lastMeasureKey = "";
+      let lineHeights = [];
+      let lineTops = [];
+      const padTop = 14;
+
+      const measureLines = (force) => {
+        const w = mirror.clientWidth;
+        const key = `${fontSize}|${w}|${ta.value}`;
+        if (!force && key === lastMeasureKey && lineHeights.length > 0) return;
+        lastMeasureKey = key;
+
+        const lines = ta.value.split("\n");
+        const frag = document.createDocumentFragment();
+        for (let i = 0; i < lines.length; i++) {
+          const d = document.createElement("div");
+          d.textContent = lines[i] === "" ? "\u200b" : lines[i];
+          frag.appendChild(d);
+        }
+        mirror.innerHTML = "";
+        mirror.appendChild(frag);
+
+        const lh = parseFloat(getComputedStyle(ta).lineHeight) || fontSize * 1.65;
+        lineHeights = new Array(lines.length);
+        lineTops = new Array(lines.length);
+        let y = 0;
+        const kids = mirror.children;
+        for (let i = 0; i < kids.length; i++) {
+          const h = Math.max(lh, kids[i].getBoundingClientRect().height);
+          lineTops[i] = y;
+          lineHeights[i] = h;
+          y += h;
+        }
+
+        // Grow textarea naturally so the entire right sidebar scrolls (no inner scroll)
+        ta.style.height = "0px";
+        ta.style.height = Math.max(280, y + padTop + 36, ta.scrollHeight) + "px";
+      };
+
+      const syncEditorUi = (forceMeasure) => {
+        if (destroyed || ta !== activeTextarea) return;
+        measureLines(forceMeasure);
+        const selPos = ta.selectionDirection === "backward" ? ta.selectionStart : ta.selectionEnd;
+        const { ln, col } = getLineCol(ta.value, selPos);
+        const { line } = getActiveLineBounds(ta.value, selPos);
+        const lh = parseFloat(getComputedStyle(ta).lineHeight) || fontSize * 1.65;
+
+        const gHtml = lineHeights
+          .map(
+            (h, idx) =>
+              `<div class="md-gnum ${idx + 1 === ln ? "active" : ""}" style="height:${h}px;line-height:${lh}px">${idx + 1}</div>`
+          )
+          .join("");
+        gutter.innerHTML = gHtml;
+
+        const bandTop = padTop + (lineTops[ln - 1] || 0);
+        const bandH = lineHeights[ln - 1] || lh;
+        activeBand.style.top = `${bandTop}px`;
+        activeBand.style.height = `${bandH}px`;
+
+        updateStats(ln, col, line);
+      };
+
+      ta.addEventListener("input", () => {
+        rawText = ta.value;
+        syncEditorUi(false);
+        if (opts.onChange) opts.onChange(rawText);
       });
-      if (opts.onChange) opts.onChange(rawText);
-    }
+      ["click", "keyup", "select", "focus"].forEach((ev) =>
+        ta.addEventListener(ev, () => syncEditorUi(false))
+      );
 
-    function autoResize(ta) {
-      ta.style.height = "0px";
-      ta.style.height = Math.max(24, ta.scrollHeight) + "px";
-    }
-
-    function bindCommonShortcuts(ta, onEnterOverride, onBackspaceStart, onArrowNav) {
       ta.addEventListener("keydown", (e) => {
         const mod = e.metaKey || e.ctrlKey;
         if (mod && e.key.toLowerCase() === "b") {
@@ -408,335 +712,54 @@
         }
         if (e.key === "Tab") {
           e.preventDefault();
+          indentSelection(ta, e.shiftKey);
+          return;
+        }
+        if (e.key === "Enter" && !e.shiftKey && !mod) {
           const val = ta.value;
           const { start, end, line } = getActiveLineBounds(val, ta.selectionStart);
-          if (e.shiftKey) {
-            if (line.startsWith("  ")) {
-              applyTextareaEdit(ta, val.slice(0, start) + line.slice(2) + val.slice(end), Math.max(start, ta.selectionStart - 2), Math.max(start, ta.selectionEnd - 2));
-            }
+          // Only auto-continue when cursor is collapsed (not replacing a selection)
+          if (ta.selectionStart !== ta.selectionEnd) return;
+          const cont = computeListContinuation(line);
+          if (!cont) return;
+          e.preventDefault();
+          if (cont.clear) {
+            applyTextareaEdit(ta, val.slice(0, start) + val.slice(end), start, start);
           } else {
-            applyTextareaEdit(ta, val.slice(0, start) + "  " + line + val.slice(end), ta.selectionStart + 2, ta.selectionEnd + 2);
+            const s = ta.selectionStart;
+            const nextVal = val.slice(0, s) + "\n" + cont.prefix + val.slice(s);
+            const nextPos = s + 1 + cont.prefix.length;
+            applyTextareaEdit(ta, nextVal, nextPos, nextPos);
           }
-          return;
-        }
-        if (e.key === "Enter" && !e.shiftKey && onEnterOverride && onEnterOverride(e, ta)) {
-          return;
-        }
-        if (e.key === "Backspace" && onBackspaceStart && ta.selectionStart === 0 && ta.selectionEnd === 0) {
-          if (onBackspaceStart(e, ta)) return;
-        }
-        if (onArrowNav && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
-          onArrowNav(e, ta);
         }
       });
-    }
 
-    function computeListContinuation(line) {
-      const taskM = line.match(/^(\s*)([-*]\s+\[[ xX]\]\s+)(.*)$/);
-      if (taskM) {
-        if (taskM[3].trim() === "") return { clear: true };
-        return { prefix: `${taskM[1]}- [ ] ` };
+      if (typeof ResizeObserver === "function") {
+        resizeObserver = new ResizeObserver(() => syncEditorUi(true));
+        resizeObserver.observe(mirror);
       }
-      const ulM = line.match(/^(\s*)([-*]\s+)(.*)$/);
-      if (ulM) {
-        if (ulM[3].trim() === "") return { clear: true };
-        return { prefix: `${ulM[1]}- ` };
-      }
-      const olM = line.match(/^(\s*)(\d+)\.\s+(.*)$/);
-      if (olM) {
-        if (olM[3].trim() === "") return { clear: true };
-        return { prefix: `${olM[1]}${Number(olM[2]) + 1}. ` };
-      }
-      const bqM = line.match(/^(\s*>\s?)(.*)$/);
-      if (bqM) {
-        if (bqM[2].trim() === "") return { clear: true };
-        return { prefix: `${bqM[1]}` };
-      }
-      return null;
-    }
 
-    function renderRawMode(focusPos) {
-      activeBlockIdx = null;
-      modeBtn.classList.add("active");
-      bodyEl.innerHTML = `
-        <div class="md-raw-wrap">
-          <div class="md-raw-gutter" aria-hidden="true"></div>
-          <div class="md-raw-editor-area">
-            <div class="md-raw-active-line" aria-hidden="true"></div>
-            <textarea class="md-raw-textarea" spellcheck="true" placeholder="Write Markdown notes here… (# heading, **bold**, - [ ] checklist, \`\`\`code\`\`\`)"></textarea>
-          </div>
-        </div>
-      `;
-      const gutter = bodyEl.querySelector(".md-raw-gutter");
-      const activeBand = bodyEl.querySelector(".md-raw-active-line");
-      const ta = bodyEl.querySelector(".md-raw-textarea");
-      activeTextarea = ta;
-      ta.value = rawText;
-
-      const syncRawUi = () => {
-        const lineCount = Math.max(1, ta.value.split("\n").length);
-        const { ln, col } = getLineCol(ta.value, ta.selectionStart);
-        const { line } = getActiveLineBounds(ta.value, ta.selectionStart);
-        const lh = parseFloat(getComputedStyle(ta).lineHeight) || fontSize * 1.65;
-        gutter.innerHTML = Array.from({ length: lineCount }, (_v, idx) =>
-          `<div class="md-gnum ${idx + 1 === ln ? "active" : ""}" style="height:${lh}px;line-height:${lh}px">${idx + 1}</div>`
-        ).join("");
-        activeBand.style.top = `${14 + (ln - 1) * lh}px`;
-        activeBand.style.height = `${lh}px`;
-        autoResize(ta);
-        updateStats(ln, col, line);
-      };
-
-      ta.addEventListener("input", () => {
-        rawText = ta.value;
-        syncRawUi();
-        if (opts.onChange) opts.onChange(rawText);
-      });
-      ["click", "keyup", "select"].forEach((ev) => ta.addEventListener(ev, syncRawUi));
-
-      bindCommonShortcuts(ta, (e) => {
-        const val = ta.value;
-        const { start, end, line } = getActiveLineBounds(val, ta.selectionStart);
-        const cont = computeListContinuation(line);
-        if (!cont) return false;
-        e.preventDefault();
-        if (cont.clear) {
-          applyTextareaEdit(ta, val.slice(0, start) + val.slice(end), start, start);
-        } else {
-          const s = ta.selectionStart;
-          const nextVal = val.slice(0, s) + "\n" + cont.prefix + val.slice(ta.selectionEnd);
-          const nextPos = s + 1 + cont.prefix.length;
-          applyTextareaEdit(ta, nextVal, nextPos, nextPos);
-        }
-        return true;
-      });
-
-      syncRawUi();
+      syncEditorUi(true);
       if (typeof focusPos === "number") {
         ta.focus();
-        ta.setSelectionRange(focusPos, focusPos);
-        syncRawUi();
-      }
-    }
-
-    function renderLiveMode(focusSpec) {
-      modeBtn.classList.remove("active");
-      ++renderToken;
-      isRendering = true;
-      blocks = blocksFromRaw();
-      if (focusSpec && typeof focusSpec.idx === "number") {
-        activeBlockIdx = Math.max(0, Math.min(blocks.length - 1, focusSpec.idx));
-      } else if (activeBlockIdx !== null && activeBlockIdx >= blocks.length) {
-        activeBlockIdx = blocks.length - 1;
-      }
-
-      const rowsHtml = blocks
-        .map((b, idx) => {
-          const isActive = idx === activeBlockIdx;
-          const isMulti = !isActive && (b.kind === "code" || b.kind === "table");
-          const gutterNums = Array.from({ length: b.lineCount }, (_v, li) =>
-            `<div class="md-gnum ${isActive ? "active" : ""}">${b.startLine + li}</div>`
-          ).join("");
-          return `<div class="md-row ${isActive ? "is-active" : ""} ${isMulti ? "is-multi" : ""}" data-block-idx="${idx}">
-            <div class="md-gutter" aria-hidden="true">${gutterNums}</div>
-            <div class="md-content">${
-              isActive
-                ? `<textarea class="md-block-input" rows="1" spellcheck="true" placeholder="${idx === 0 && blocks.length === 1 ? "Write Markdown notes… (# heading, **bold**, - [ ] todo, ```code```)" : ""}"></textarea>`
-                : renderBlockHtml(b, idx)
-            }</div>
-          </div>`;
-        })
-        .join("");
-
-      bodyEl.innerHTML = `<div class="md-live-wrap">${rowsHtml}<div class="md-tail-pad" data-md-tail="1" title="Click to add a new line"></div></div>`;
-      isRendering = false;
-
-      activeTextarea = null;
-      if (activeBlockIdx !== null) {
-        const activeRow = bodyEl.querySelector(`[data-block-idx="${activeBlockIdx}"]`);
-        const ta = activeRow ? activeRow.querySelector(".md-block-input") : null;
-        if (ta) {
-          activeTextarea = ta;
-          const curBlock = blocks[activeBlockIdx];
-          ta.value = curBlock.raw;
-          autoResize(ta);
-
-          const syncActiveStats = () => {
-            const { ln, col } = getLineCol(ta.value, ta.selectionStart);
-            const { line } = getActiveLineBounds(ta.value, ta.selectionStart);
-            updateStats(curBlock.startLine + ln - 1, col, line);
-          };
-
-          ta.addEventListener("input", () => {
-            curBlock.raw = ta.value;
-            autoResize(ta);
-            syncRawFromBlocks();
-            // Update gutter line numbers in-place for multi-line growth
-            const newRows = bodyEl.querySelectorAll(".md-row");
-            newRows.forEach((r, rIdx) => {
-              const b = blocks[rIdx];
-              if (!b) return;
-              const g = r.querySelector(".md-gutter");
-              if (g && g.childElementCount !== b.lineCount) {
-                g.innerHTML = Array.from({ length: b.lineCount }, (_v, li) =>
-                  `<div class="md-gnum ${rIdx === activeBlockIdx ? "active" : ""}">${b.startLine + li}</div>`
-                ).join("");
-              } else if (g) {
-                [...g.children].forEach((elNum, li) => {
-                  elNum.textContent = String(b.startLine + li);
-                });
-              }
-            });
-            syncActiveStats();
-          });
-
-          ["click", "keyup", "select"].forEach((ev) => ta.addEventListener(ev, syncActiveStats));
-
-          ta.addEventListener("blur", (e) => {
-            if (destroyed || isRendering || ta !== activeTextarea) return;
-            // Keep active if focus moved to toolbar button so toolbar can act on this block
-            if (e.relatedTarget && toolbar.contains(e.relatedTarget)) return;
-            const blurRenderToken = renderToken;
-            setTimeout(() => {
-              if (destroyed || mode !== "live" || renderToken !== blurRenderToken) return;
-              if (ta !== activeTextarea) return;
-              if (document.activeElement === ta || toolbar.contains(document.activeElement)) return;
-              activeBlockIdx = null;
-              renderLiveMode();
-            }, 90);
-          });
-
-          bindCommonShortcuts(
-            ta,
-            (e) => {
-              // Inside fenced code block or table, Enter stays inside the block
-              if (/^```/.test(ta.value) || ta.value.includes("\n|") || /^\|.*\|/.test(ta.value)) {
-                return false;
-              }
-              const s = ta.selectionStart;
-              const endPos = ta.selectionEnd;
-              const lineText = ta.value;
-              const cont = computeListContinuation(lineText);
-              if (cont && cont.clear && s === lineText.length) {
-                e.preventDefault();
-                curBlock.raw = "";
-                syncRawFromBlocks();
-                renderLiveMode({ idx: activeBlockIdx, pos: 0 });
-                return true;
-              }
-              e.preventDefault();
-              const before = lineText.slice(0, s);
-              const after = lineText.slice(endPos);
-              const nextLine = (cont && cont.prefix ? cont.prefix : "") + after;
-              const targetIdx = activeBlockIdx + 1;
-              const targetPos = cont && cont.prefix ? cont.prefix.length : 0;
-              blocks[activeBlockIdx].raw = before;
-              blocks.splice(targetIdx, 0, { kind: "line", raw: nextLine, startLine: 1, lineCount: 1 });
-              syncRawFromBlocks();
-              renderLiveMode({ idx: targetIdx, pos: targetPos, fromEnter: true });
-              return true;
-            },
-            (e) => {
-              if (activeBlockIdx <= 0) return false;
-              e.preventDefault();
-              const prevIdx = activeBlockIdx - 1;
-              const prevRaw = blocks[prevIdx].raw;
-              const joinPos = prevRaw.length;
-              blocks[prevIdx].raw = prevRaw + ta.value;
-              blocks.splice(activeBlockIdx, 1);
-              syncRawFromBlocks();
-              renderLiveMode({ idx: prevIdx, pos: joinPos });
-              return true;
-            },
-            (e) => {
-              if (e.key === "ArrowUp" && activeBlockIdx > 0) {
-                const before = ta.value.slice(0, ta.selectionStart);
-                if (!before.includes("\n")) {
-                  e.preventDefault();
-                  const prevIdx = activeBlockIdx - 1;
-                  renderLiveMode({ idx: prevIdx, pos: blocks[prevIdx].raw.length });
-                }
-              } else if (e.key === "ArrowDown" && activeBlockIdx < blocks.length - 1) {
-                const after = ta.value.slice(ta.selectionStart);
-                if (!after.includes("\n")) {
-                  e.preventDefault();
-                  renderLiveMode({ idx: activeBlockIdx + 1, pos: 0 });
-                }
-              }
-            }
-          );
-
-          ta.focus();
-          const pos = focusSpec && typeof focusSpec.pos === "number" ? Math.min(ta.value.length, focusSpec.pos) : ta.value.length;
-          ta.setSelectionRange(pos, pos);
-          if (focusSpec && focusSpec.fromEnter) {
-            let activeSwallow = true;
-            const onStrayBreak = (ev) => {
-              if (activeSwallow && (ev.inputType === "insertLineBreak" || ev.inputType === "insertParagraph")) {
-                ev.preventDefault();
-                activeSwallow = false;
-              }
-            };
-            ta.addEventListener("beforeinput", onStrayBreak, { once: true });
-            ta.addEventListener("keypress", (ev) => {
-              if (activeSwallow && ev.key === "Enter") {
-                ev.preventDefault();
-                activeSwallow = false;
-              }
-            }, { once: true });
-            setTimeout(() => { activeSwallow = false; }, 50);
-          }
-          syncActiveStats();
-        }
-      } else {
-        updateStats(1, 1, "");
+        const clamped = Math.max(0, Math.min(ta.value.length, focusPos));
+        ta.setSelectionRange(clamped, clamped);
+        syncEditorUi(false);
       }
     }
 
     bodyEl.addEventListener("click", (e) => {
-      if (mode !== "live") return;
+      if (!previewMode) return;
       const checkBtn = e.target.closest("[data-md-check]");
-      if (checkBtn) {
-        e.stopPropagation();
-        const bi = Number(checkBtn.dataset.mdCheck);
-        if (blocks[bi]) {
-          blocks[bi].raw = blocks[bi].raw.replace(/^(\s*[-*]\s+\[)([ xX])(\])/, (_m, p1, ch, p3) =>
-            `${p1}${ch.toLowerCase() === "x" ? " " : "x"}${p3}`
-          );
-          syncRawFromBlocks();
-          renderLiveMode();
-        }
-        return;
+      if (!checkBtn) return;
+      e.stopPropagation();
+      const next = toggleTaskAtBlock(rawText, Number(checkBtn.dataset.mdCheck));
+      if (next !== rawText) {
+        rawText = next;
+        renderPreviewPane();
+        if (opts.onChange) opts.onChange(rawText);
       }
-      if (e.target.closest("a.md-link")) return;
-      if (window.getSelection && window.getSelection().toString()) return;
-
-      if (e.target.closest("[data-md-tail]")) {
-        if (blocks.length > 0 && blocks[blocks.length - 1].raw === "") {
-          renderLiveMode({ idx: blocks.length - 1, pos: 0 });
-        } else {
-          blocks.push({ kind: "line", raw: "", startLine: 1, lineCount: 1 });
-          syncRawFromBlocks();
-          renderLiveMode({ idx: blocks.length - 1, pos: 0 });
-        }
-        return;
-      }
-
-      const row = e.target.closest("[data-block-idx]");
-      if (!row) return;
-      const bi = Number(row.dataset.blockIdx);
-      if (bi === activeBlockIdx) return;
-      renderLiveMode({ idx: bi, pos: blocks[bi] ? blocks[bi].raw.length : 0 });
     });
-
-    function ensureActiveTextarea() {
-      if (activeTextarea) return activeTextarea;
-      if (mode === "live") {
-        if (blocks.length === 0) blocks.push({ kind: "line", raw: "", startLine: 1, lineCount: 1 });
-        renderLiveMode({ idx: blocks.length - 1, pos: blocks[blocks.length - 1].raw.length });
-      }
-      return activeTextarea;
-    }
 
     toolbar.addEventListener("mousedown", (e) => {
       if (e.target.closest("button")) e.preventDefault();
@@ -752,24 +775,31 @@
         fontValEl.textContent = String(fontSize);
         bodyEl.style.setProperty("--md-font-size", `${fontSize}px`);
         if (opts.onFontSizeChange) opts.onFontSizeChange(fontSize);
-        if (mode === "raw" && activeTextarea) activeTextarea.dispatchEvent(new Event("keyup"));
+        if (!previewMode && activeTextarea) {
+          activeTextarea.dispatchEvent(new Event("keyup"));
+        }
         return;
       }
 
-      if (cmd === "toggle-raw") {
-        mode = mode === "live" ? "raw" : "live";
-        if (opts.onModeChange) opts.onModeChange(mode);
-        if (mode === "raw") renderRawMode(rawText.length);
-        else renderLiveMode();
+      if (cmd === "toggle-preview") {
+        previewMode = !previewMode;
+        if (previewMode) renderPreviewPane();
+        else renderEditorPane(rawText.length);
         return;
       }
 
-      const ta = ensureActiveTextarea();
+      // If user clicks a formatting button while in inline preview, switch back to editor
+      if (previewMode) {
+        previewMode = false;
+        renderEditorPane(rawText.length);
+      }
+
+      const ta = activeTextarea;
       if (!ta) return;
 
-      if (cmd === "h1") toggleLinePrefix(ta, "# ", /^#{1,3}\s+/);
-      else if (cmd === "h2") toggleLinePrefix(ta, "## ", /^#{1,3}\s+/);
-      else if (cmd === "h3") toggleLinePrefix(ta, "### ", /^#{1,3}\s+/);
+      if (cmd === "h1") toggleHeadingPrefix(ta, 1);
+      else if (cmd === "h2") toggleHeadingPrefix(ta, 2);
+      else if (cmd === "h3") toggleHeadingPrefix(ta, 3);
       else if (cmd === "bold") wrapSelection(ta, "**", "**", "bold text");
       else if (cmd === "italic") wrapSelection(ta, "*", "*", "italic text");
       else if (cmd === "strike") wrapSelection(ta, "~~", "~~", "strikethrough");
@@ -777,55 +807,68 @@
       else if (cmd === "code") wrapSelection(ta, "`", "`", "code");
       else if (cmd === "codeblock") {
         const s = ta.selectionStart;
+        const ePos = ta.selectionEnd;
         const val = ta.value;
-        const sel = val.slice(s, ta.selectionEnd) || "// code here";
-        const snippet = `\`\`\`\n${sel}\n\`\`\``;
-        applyTextareaEdit(ta, val.slice(0, s) + snippet + val.slice(ta.selectionEnd), s + 4, s + 4 + sel.length);
-      } else if (cmd === "ul") toggleLinePrefix(ta, "- ", /^(\s*)([-*]\s+\[[ xX]\]\s+|\d+\.\s+|>\s?)/);
-      else if (cmd === "ol") toggleLinePrefix(ta, "1. ", /^(\s*)([-*]\s+\[[ xX]\]\s+|[-*]\s+|>\s?)/);
-      else if (cmd === "task") toggleLinePrefix(ta, "- [ ] ", /^(\s*)([-*]\s+|\d+\.\s+|>\s?)/);
-      else if (cmd === "quote") toggleLinePrefix(ta, "> ", /^(\s*)([-*]\s+\[[ xX]\]\s+|[-*]\s+|\d+\.\s+)/);
+        const sel = val.slice(s, ePos) || "// code here";
+        const pre = s > 0 && val[s - 1] !== "\n" ? "\n" : "";
+        const post = ePos < val.length && val[ePos] !== "\n" ? "\n" : "";
+        const snippet = `${pre}\`\`\`\n${sel}\n\`\`\`${post}`;
+        const codeStart = s + pre.length + 4;
+        applyTextareaEdit(ta, val.slice(0, s) + snippet + val.slice(ePos), codeStart, codeStart + sel.length);
+      } else if (cmd === "ul") toggleListPrefix(ta, "ul");
+      else if (cmd === "ol") toggleListPrefix(ta, "ol");
+      else if (cmd === "task") toggleListPrefix(ta, "task");
+      else if (cmd === "quote") toggleListPrefix(ta, "quote");
       else if (cmd === "link") wrapSelection(ta, "[", "](https://)", "link text");
       else if (cmd === "table") {
-        const tbl = "| Approach | Time | Space |\n| --- | --- | --- |\n| Brute force | O(n²) | O(1) |\n| Optimal | O(n) | O(n) |";
         const s = ta.selectionStart;
+        const ePos = ta.selectionEnd;
         const val = ta.value;
-        applyTextareaEdit(ta, val.slice(0, s) + tbl + val.slice(ta.selectionEnd), s, s + tbl.length);
+        const pre = s > 0 && val[s - 1] !== "\n" ? "\n" : "";
+        const post = ePos < val.length && val[ePos] !== "\n" ? "\n" : "";
+        const tbl =
+          `${pre}| Approach | Time | Space |\n| --- | --- | --- |\n| Brute force | O(n²) | O(1) |\n| Optimal | O(n) | O(n) |${post}`;
+        applyTextareaEdit(ta, val.slice(0, s) + tbl + val.slice(ePos), s + pre.length, s + tbl.length - post.length);
       } else if (cmd === "hr") {
         const s = ta.selectionStart;
+        const ePos = ta.selectionEnd;
         const val = ta.value;
-        const insert = val && !val.endsWith("\n") && mode === "raw" ? "\n---\n" : "---";
-        applyTextareaEdit(ta, val.slice(0, s) + insert + val.slice(ta.selectionEnd), s + insert.length, s + insert.length);
+        const pre = s > 0 && val[s - 1] !== "\n" ? "\n" : "";
+        const post = ePos < val.length && val[ePos] !== "\n" ? "\n" : "";
+        const insert = `${pre}---${post}`;
+        applyTextareaEdit(ta, val.slice(0, s) + insert + val.slice(ePos), s + insert.length, s + insert.length);
       }
     });
 
-    if (mode === "raw") renderRawMode();
-    else renderLiveMode();
+    renderEditorPane();
 
     return {
       focus() {
-        if (mode === "raw" && activeTextarea) {
+        if (previewMode) {
+          previewMode = false;
+          renderEditorPane(rawText.length);
+        } else if (activeTextarea) {
           activeTextarea.focus();
-        } else {
-          const targetIdx = blocks.length > 0 ? blocks.length - 1 : 0;
-          renderLiveMode({ idx: targetIdx, pos: blocks[targetIdx].raw.length });
+          const len = activeTextarea.value.length;
+          activeTextarea.setSelectionRange(len, len);
+          activeTextarea.dispatchEvent(new Event("keyup"));
         }
       },
       setValue(v) {
         rawText = String(v || "");
-        activeBlockIdx = null;
-        if (mode === "raw") renderRawMode();
-        else renderLiveMode();
+        if (previewMode) renderPreviewPane();
+        else renderEditorPane(rawText.length);
       },
       getValue() {
-        return rawText;
+        return activeTextarea ? activeTextarea.value : rawText;
       },
       setSaveStatus,
       destroy() {
         destroyed = true;
+        disconnectObserver();
       },
     };
   }
 
-  window.NotesEditor = { mount };
+  window.NotesEditor = { mount, renderMarkdown, toggleTaskAtBlock };
 })();

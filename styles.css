@@ -1132,6 +1132,11 @@ button { cursor: pointer; background: none; border: none; padding: 0; }
   border-bottom: 1px solid var(--border);
 }
 .drawer-nav { display: flex; align-items: center; gap: 4px; }
+.drawer-header-right { display: flex; align-items: center; gap: 4px; }
+.icon-btn.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
 .drawer-header-title { font-size: 13px; font-weight: 700; color: var(--text); letter-spacing: -0.01em; }
 .drawer-body {
   flex: 1;
@@ -1207,7 +1212,6 @@ button { cursor: pointer; background: none; border: none; padding: 0; }
   display: flex;
   flex-direction: column;
   gap: 14px;
-  min-height: 100%;
 }
 .notes-meta-row {
   display: flex;
@@ -1216,31 +1220,57 @@ button { cursor: pointer; background: none; border: none; padding: 0; }
   gap: 8px;
   flex-wrap: wrap;
 }
+.notes-viewer-wrap {
+  width: 100%;
+}
+.md-viewer {
+  --md-font-size: 15px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-input);
+  padding: 18px 20px;
+  font-size: var(--md-font-size);
+  line-height: 1.65;
+  color: var(--text);
+  word-break: break-word;
+}
+.md-viewer > :first-child { margin-top: 0; }
+.md-viewer > :last-child { margin-bottom: 0; }
+.md-viewer .md-empty { min-height: 0.75em; }
+.md-preview-inline {
+  padding: 16px 20px 24px;
+  min-height: 280px;
+  word-break: break-word;
+}
+.md-empty-msg {
+  color: var(--text-muted);
+  font-style: italic;
+  font-size: 13.5px;
+}
 .notes-editor-wrap {
-  flex: 1;
   display: flex;
   flex-direction: column;
-  min-height: calc(100vh - 235px);
 }
 
-/* ── Markdown Notepad (Typora / Obsidian-style) ──────────────── */
+/* ── Markdown Notepad (Single Native Textarea + Toolbar) ─────── */
 .md-notepad {
-  flex: 1;
   display: flex;
   flex-direction: column;
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--bg-input);
-  overflow: hidden;
-  min-height: calc(100vh - 245px);
 }
 .md-toolbar {
+  position: sticky;
+  top: -18px;
+  z-index: 5;
   display: flex;
   align-items: center;
   flex-wrap: nowrap;
   gap: 2px;
   padding: 5px 6px;
   border-bottom: 1px solid var(--border);
+  border-radius: 9px 9px 0 0;
   background: var(--bg-elev);
   overflow-x: auto;
   scrollbar-width: none;
@@ -1280,63 +1310,77 @@ button { cursor: pointer; background: none; border: none; padding: 0; }
 
 .md-body {
   --md-font-size: 15px;
-  flex: 1;
-  overflow-y: auto;
   font-size: var(--md-font-size);
   line-height: 1.65;
   color: var(--text);
 }
 
-/* Live block mode */
-.md-live-wrap { display: flex; flex-direction: column; padding: 14px 0 40px; min-height: 100%; }
-.md-row {
-  display: flex;
-  align-items: baseline;
-  min-height: calc(var(--md-font-size) * 1.65);
-  cursor: text;
-}
-.md-row.is-multi { align-items: flex-start; }
-.md-row.is-active { background: var(--bg-hover); }
-.md-gutter {
+/* Single-textarea editor with line-number gutter & wrap mirror */
+.md-editor-wrap { display: flex; min-height: 280px; }
+.md-editor-gutter {
   width: 42px;
   flex-shrink: 0;
-  padding: 0 10px 0 0;
+  padding: 14px 10px 28px 0;
   text-align: right;
   font-family: var(--font-mono);
   font-size: 11.5px;
-  line-height: 1.65;
   color: var(--text-muted);
   opacity: 0.45;
   user-select: none;
   font-variant-numeric: tabular-nums;
 }
-.md-row.is-multi .md-gutter { padding-top: 12px; }
-.md-gnum.active { color: #f97316; opacity: 1; font-weight: 700; }
-.md-raw-gutter .md-gnum {
+.md-editor-gutter .md-gnum {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: flex-end;
 }
-.md-content {
-  flex: 1;
-  min-width: 0;
-  padding: 0 16px 0 6px;
+.md-gnum.active { color: #f97316; opacity: 1; font-weight: 700; }
+.md-editor-area { position: relative; flex: 1; min-width: 0; }
+.md-editor-active-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  background: var(--bg-hover);
+  pointer-events: none;
 }
-.md-block-input {
+.md-line-mirror {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  padding: 0 16px 0 6px;
+  font-family: var(--font-sans);
+  font-size: var(--md-font-size);
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-wrap: break-word;
+  overflow-wrap: break-word;
+  box-sizing: border-box;
+  visibility: hidden;
+  pointer-events: none;
+  z-index: -1;
+}
+.md-textarea {
+  position: relative;
+  z-index: 1;
   width: 100%;
+  min-height: 280px;
+  padding: 14px 16px 28px 6px;
   border: none;
   outline: none;
   background: transparent;
   color: var(--text);
-  font-family: inherit;
+  font-family: var(--font-sans);
   font-size: var(--md-font-size);
   line-height: 1.65;
+  white-space: pre-wrap;
+  word-wrap: break-word;
+  overflow-wrap: break-word;
+  box-sizing: border-box;
   resize: none;
-  padding: 0;
-  margin: 0;
+  overflow: hidden;
   display: block;
 }
-.md-tail-pad { flex: 1; min-height: 140px; cursor: text; }
 
 /* Rendered markdown blocks */
 .md-empty { min-height: 1.65em; }
@@ -1406,50 +1450,14 @@ button { cursor: pointer; background: none; border: none; padding: 0; }
   text-transform: uppercase;
   color: var(--text-muted);
 }
-.md-table { width: 100%; border-collapse: collapse; margin: 4px 0; font-size: 0.9em; }
+.md-table-wrap { width: 100%; overflow-x: auto; margin: 4px 0; }
+.md-table { width: 100%; border-collapse: collapse; margin: 0; font-size: 0.9em; word-break: normal; }
 .md-table th, .md-table td {
   border: 1px solid var(--border);
   padding: 6px 10px;
   text-align: left;
 }
 .md-table th { background: var(--bg-elev); font-weight: 700; }
-
-/* Raw mode */
-.md-raw-wrap { display: flex; min-height: 100%; }
-.md-raw-gutter {
-  width: 42px;
-  flex-shrink: 0;
-  padding: 14px 10px 14px 0;
-  text-align: right;
-  font-family: var(--font-mono);
-  font-size: 11.5px;
-  color: var(--text-muted);
-  opacity: 0.45;
-  user-select: none;
-}
-.md-raw-editor-area { position: relative; flex: 1; min-width: 0; }
-.md-raw-active-line {
-  position: absolute;
-  left: 0;
-  right: 0;
-  background: var(--bg-hover);
-  pointer-events: none;
-}
-.md-raw-textarea {
-  position: relative;
-  z-index: 1;
-  width: 100%;
-  min-height: calc(100vh - 340px);
-  padding: 14px 16px 40px 6px;
-  border: none;
-  outline: none;
-  background: transparent;
-  color: var(--text);
-  font-family: var(--font-mono);
-  font-size: calc(var(--md-font-size) - 1px);
-  line-height: 1.65;
-  resize: none;
-}
 
 /* Status bar */
 .md-statusbar {
@@ -1459,6 +1467,7 @@ button { cursor: pointer; background: none; border: none; padding: 0; }
   gap: 10px;
   padding: 6px 12px;
   border-top: 1px solid var(--border);
+  border-radius: 0 0 9px 9px;
   background: var(--bg-elev);
   font-family: var(--font-mono);
   font-size: 11px;

@@ -306,7 +306,8 @@
     zenMode: false,
     sidebarCollapsed: false,
     noteFontSize: 15,
-    noteMode: "live", // "live" | "raw"
+    noteMode: "live", // kept for backup compatibility
+    noteEditing: false,
     sortBy: "companies",
     sortDir: "desc",
     view: "table", // table | cards | patterns | topics | companies
@@ -611,6 +612,7 @@
     drawerPrevBtn: $("drawerPrevBtn"),
     drawerNextBtn: $("drawerNextBtn"),
     drawerHeaderTitle: $("drawerHeaderTitle"),
+    drawerEditNoteBtn: $("drawerEditNoteBtn"),
     drawerCloseBtn: $("drawerCloseBtn"),
     drawerContent: $("drawerContent"),
     toast: $("toast"),
@@ -1593,12 +1595,41 @@
 
   // ── Problem Detail & Study Plan Slide-Over Drawer ─────────────
   let activeNotesEditor = null;
+  let pendingNoteFlush = null;
+
+  const PENCIL_ICON_SVG =
+    '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>';
+  const CHECK_ICON_SVG =
+    '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>';
+
+  function flushPendingNote() {
+    if (pendingNoteFlush) {
+      const fn = pendingNoteFlush;
+      pendingNoteFlush = null;
+      fn();
+    }
+  }
 
   function destroyNotesEditor() {
+    flushPendingNote();
     if (activeNotesEditor && activeNotesEditor.destroy) {
       activeNotesEditor.destroy();
     }
     activeNotesEditor = null;
+  }
+
+  function syncDrawerEditBtn() {
+    if (!el.drawerEditNoteBtn) return;
+    const show = state.drawerMode === "notes";
+    el.drawerEditNoteBtn.classList.toggle("hidden", !show);
+    if (!show) return;
+    const editing = Boolean(state.noteEditing);
+    el.drawerEditNoteBtn.innerHTML = editing ? CHECK_ICON_SVG : PENCIL_ICON_SVG;
+    el.drawerEditNoteBtn.classList.toggle("active", editing);
+    el.drawerEditNoteBtn.setAttribute("aria-pressed", String(editing));
+    const label = editing ? "Done editing (view Markdown)" : "Edit notes";
+    el.drawerEditNoteBtn.title = label;
+    el.drawerEditNoteBtn.setAttribute("aria-label", label);
   }
 
   function openDrawer(slug) {
@@ -1607,25 +1638,30 @@
     destroyNotesEditor();
     state.drawerMode = "problem";
     state.drawerSlug = slug;
+    state.noteEditing = false;
     el.drawerPrevBtn.classList.remove("hidden");
     el.drawerNextBtn.classList.remove("hidden");
     el.drawerHeaderTitle.classList.add("hidden");
+    syncDrawerEditBtn();
     el.detailDrawer.setAttribute("aria-label", "Problem details");
     el.drawerBackdrop.classList.remove("hidden");
     el.detailDrawer.classList.remove("hidden");
     renderDrawer(p);
   }
 
-  function openNotesDrawer(slug) {
+  function openNotesDrawer(slug, forceEdit) {
     const p = PROBLEMS_BY_SLUG.get(slug);
     if (!p) return;
     destroyNotesEditor();
     state.drawerMode = "notes";
     state.drawerSlug = slug;
+    const hasNote = Boolean(getNote(slug).trim());
+    state.noteEditing = Boolean(forceEdit) || !hasNote;
     el.drawerPrevBtn.classList.remove("hidden");
     el.drawerNextBtn.classList.remove("hidden");
     el.drawerHeaderTitle.textContent = "Notes";
     el.drawerHeaderTitle.classList.remove("hidden");
+    syncDrawerEditBtn();
     el.detailDrawer.setAttribute("aria-label", "Problem notes");
     el.drawerBackdrop.classList.remove("hidden");
     el.detailDrawer.classList.remove("hidden");
@@ -1640,10 +1676,12 @@
     destroyNotesEditor();
     state.drawerMode = "plan";
     state.drawerSlug = null;
+    state.noteEditing = false;
     el.drawerPrevBtn.classList.add("hidden");
     el.drawerNextBtn.classList.add("hidden");
     el.drawerHeaderTitle.textContent = "Study Plan";
     el.drawerHeaderTitle.classList.remove("hidden");
+    syncDrawerEditBtn();
     el.detailDrawer.setAttribute("aria-label", "Study plan");
     el.drawerBackdrop.classList.remove("hidden");
     el.detailDrawer.classList.remove("hidden");
@@ -1654,6 +1692,8 @@
     destroyNotesEditor();
     state.drawerMode = null;
     state.drawerSlug = null;
+    state.noteEditing = false;
+    syncDrawerEditBtn();
     el.drawerBackdrop.classList.add("hidden");
     el.detailDrawer.classList.add("hidden");
   }
@@ -2021,6 +2061,10 @@
     const st = getStatus(p.slug);
     const bm = isBookmarked(p.slug);
     const initialNote = getNote(p.slug);
+    const isEditing = Boolean(state.noteEditing) || !initialNote.trim();
+    state.noteEditing = isEditing;
+    syncDrawerEditBtn();
+
     const listIdx = filteredProblems.findIndex((x) => x.slug === p.slug);
     el.drawerPrevBtn.disabled = listIdx === -1 || filteredProblems.length < 2;
     el.drawerNextBtn.disabled = listIdx === -1 || filteredProblems.length < 2;
@@ -2051,57 +2095,85 @@
             <button type="button" data-st="solved" class="s-solved ${st === "solved" ? "active" : ""}">Solved</button>
           </div>
         </div>
-        <div id="notesEditorMount" class="notes-editor-wrap"></div>
+        <div id="notesBodyMount" class="${isEditing ? "notes-editor-wrap" : "notes-viewer-wrap"}"></div>
       </div>
     `;
 
     $("notesDetailsBtn").onclick = () => openDrawer(p.slug);
-    $("notesBmBtn").onclick = () => {
+    const bmBtn = $("notesBmBtn");
+    bmBtn.onclick = () => {
       toggleBookmark(p.slug);
-      renderNotesDrawer(p);
+      bmBtn.textContent = isBookmarked(p.slug) ? "★ Saved" : "☆ Save";
       recompute(false);
     };
-    $("notesStatusSeg").querySelectorAll("button").forEach((b) => {
+    const segEl = $("notesStatusSeg");
+    segEl.querySelectorAll("button").forEach((b) => {
       b.onclick = () => {
         setStatus(p.slug, b.dataset.st);
-        renderNotesDrawer(p);
+        const curSt = getStatus(p.slug);
+        segEl.querySelectorAll("button").forEach((x) => {
+          x.classList.toggle("active", x.dataset.st === curSt);
+        });
         recompute(false);
       };
     });
 
     const clearBtn = $("clearNoteBtn");
     const copyBtn = $("copyNoteBtn");
-    const mountEl = $("notesEditorMount");
+    const mountEl = $("notesBodyMount");
 
-    const persistNote = debounce((text) => {
-      setNote(p.slug, text);
-      if (activeNotesEditor) {
-        activeNotesEditor.setSaveStatus(text.trim() ? "Saved" : "Auto-saved locally", false);
-      }
-      clearBtn.disabled = !text.trim();
-      if (state.view === "table" || state.view === "cards") renderProblemViews();
-    }, 250);
+    if (isEditing && window.NotesEditor) {
+      let saveTimer = null;
+      const saveNow = (text) => {
+        clearTimeout(saveTimer);
+        saveTimer = null;
+        pendingNoteFlush = null;
+        setNote(p.slug, text);
+        if (activeNotesEditor) {
+          activeNotesEditor.setSaveStatus(text.trim() ? "Saved" : "Auto-saved locally", false);
+        }
+        clearBtn.disabled = !text.trim();
+        if (state.view === "table" || state.view === "cards") renderProblemViews();
+      };
+      const scheduleSave = (text) => {
+        clearTimeout(saveTimer);
+        pendingNoteFlush = () => saveNow(text);
+        saveTimer = setTimeout(() => saveNow(text), 250);
+      };
 
-    if (window.NotesEditor) {
       activeNotesEditor = window.NotesEditor.mount(mountEl, {
         value: initialNote,
         fontSize: state.noteFontSize,
-        mode: state.noteMode,
         onFontSizeChange: (sz) => {
           state.noteFontSize = sz;
-          saveUserState();
-        },
-        onModeChange: (m) => {
-          state.noteMode = m;
           saveUserState();
         },
         onChange: (text) => {
           if (activeNotesEditor) activeNotesEditor.setSaveStatus("Saving…", true);
           clearBtn.disabled = !text.trim();
-          persistNote(text);
+          scheduleSave(text);
         },
       });
       activeNotesEditor.setSaveStatus(initialNote.trim() ? "Saved" : "Auto-saved locally", false);
+    } else if (window.NotesEditor) {
+      const renderViewer = () => {
+        const cur = getNote(p.slug);
+        mountEl.innerHTML = `<div class="md-viewer" style="--md-font-size:${state.noteFontSize}px">${window.NotesEditor.renderMarkdown(cur)}</div>`;
+      };
+      renderViewer();
+      mountEl.onclick = (e) => {
+        const checkBtn = e.target.closest("[data-md-check]");
+        if (!checkBtn) return;
+        e.stopPropagation();
+        const cur = getNote(p.slug);
+        const next = window.NotesEditor.toggleTaskAtBlock(cur, Number(checkBtn.dataset.mdCheck));
+        if (next !== cur) {
+          const prevScroll = el.drawerContent.scrollTop;
+          setNote(p.slug, next);
+          renderViewer();
+          el.drawerContent.scrollTop = prevScroll;
+        }
+      };
     }
 
     copyBtn.onclick = async () => {
@@ -2120,12 +2192,10 @@
 
     clearBtn.onclick = () => {
       if (!confirm("Clear your notes for this problem?")) return;
+      destroyNotesEditor();
       setNote(p.slug, "");
-      if (activeNotesEditor) {
-        activeNotesEditor.setValue("");
-        activeNotesEditor.setSaveStatus("Auto-saved locally", false);
-      }
-      clearBtn.disabled = true;
+      state.noteEditing = true;
+      renderNotesDrawer(p);
       if (state.view === "table" || state.view === "cards") renderProblemViews();
       showToast("Note cleared");
     };
@@ -3137,11 +3207,38 @@
     el.drawerBackdrop.onclick = closeDrawer;
     el.drawerPrevBtn.onclick = () => stepDrawer(-1);
     el.drawerNextBtn.onclick = () => stepDrawer(1);
+    if (el.drawerEditNoteBtn) {
+      el.drawerEditNoteBtn.onclick = () => {
+        if (state.drawerMode !== "notes" || !state.drawerSlug) return;
+        const p = PROBLEMS_BY_SLUG.get(state.drawerSlug);
+        if (!p) return;
+        if (state.noteEditing) {
+          const cur = activeNotesEditor ? activeNotesEditor.getValue() : getNote(p.slug);
+          destroyNotesEditor();
+          setNote(p.slug, cur);
+          if (!cur.trim()) {
+            state.noteEditing = true;
+            renderNotesDrawer(p);
+            if (activeNotesEditor) activeNotesEditor.focus();
+            showToast("Add some notes to view rendered Markdown");
+            return;
+          }
+          state.noteEditing = false;
+          renderNotesDrawer(p);
+          if (state.view === "table" || state.view === "cards") renderProblemViews();
+        } else {
+          state.noteEditing = true;
+          renderNotesDrawer(p);
+          if (activeNotesEditor) activeNotesEditor.focus();
+        }
+      };
+    }
 
     // Keyboard shortcuts
     document.addEventListener("keydown", (e) => {
-      const tag = document.activeElement ? document.activeElement.tagName : "";
-      const typing = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+      const ae = document.activeElement;
+      const tag = ae ? ae.tagName : "";
+      const typing = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || Boolean(ae && ae.isContentEditable);
       if (e.key === "Escape") {
         if (state.drawerMode) closeDrawer();
         else if (el.sidebar.classList.contains("open")) closeSidebar();
