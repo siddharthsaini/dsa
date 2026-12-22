@@ -305,6 +305,8 @@
     hideDiff: false,
     zenMode: false,
     sidebarCollapsed: false,
+    noteFontSize: 15,
+    noteMode: "live", // "live" | "raw"
     sortBy: "companies",
     sortDir: "desc",
     view: "table", // table | cards | patterns | topics | companies
@@ -357,6 +359,8 @@
       hideDiff: state.hideDiff,
       zenMode: state.zenMode,
       sidebarCollapsed: state.sidebarCollapsed,
+      noteFontSize: state.noteFontSize,
+      noteMode: state.noteMode,
       sortBy: state.sortBy,
       sortDir: state.sortDir,
       view: state.view,
@@ -420,6 +424,10 @@
     if (typeof prefs.hideDiff === "boolean") state.hideDiff = prefs.hideDiff;
     if (typeof prefs.zenMode === "boolean") state.zenMode = prefs.zenMode;
     if (typeof prefs.sidebarCollapsed === "boolean") state.sidebarCollapsed = prefs.sidebarCollapsed;
+    if (Number.isFinite(Number(prefs.noteFontSize))) {
+      state.noteFontSize = Math.max(12, Math.min(22, Number(prefs.noteFontSize)));
+    }
+    if (prefs.noteMode === "live" || prefs.noteMode === "raw") state.noteMode = prefs.noteMode;
     if (VALID_SORTS.includes(prefs.sortBy)) state.sortBy = prefs.sortBy;
     if (prefs.sortDir === "asc" || prefs.sortDir === "desc") state.sortDir = prefs.sortDir;
     if (VALID_VIEWS.includes(prefs.view)) state.view = prefs.view;
@@ -1338,8 +1346,8 @@
           </td>
           <td class="col-comps">${renderTopCompaniesInline(p, 2)}</td>
           <td class="col-act">
-            <button type="button" class="icon-btn" data-open="${esc(p.slug)}" title="Details, company frequencies &amp; notes" aria-label="Problem details">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+            <button type="button" class="icon-btn note-row-btn ${hasNote ? "has-note" : ""}" data-open-notes="${esc(p.slug)}" title="${hasNote ? "Open notes (saved)" : "Add notes"}" aria-label="${hasNote ? "Open notes" : "Add notes"}">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>
             </button>
           </td>
         </tr>`;
@@ -1385,7 +1393,7 @@
           ${renderTagsInline(p, 4)}
           <div class="prob-card-foot">
             ${renderTopCompaniesInline(p, 2)}
-            <button type="button" class="btn btn-sm" data-open="${esc(p.slug)}">Details</button>
+            <button type="button" class="btn btn-sm ${getNote(p.slug) ? "zen-active" : ""}" data-open-notes="${esc(p.slug)}" title="${getNote(p.slug) ? "Open saved notes" : "Add notes"}">Notes</button>
           </div>
         </article>`;
       })
@@ -1584,9 +1592,19 @@
   }
 
   // ── Problem Detail & Study Plan Slide-Over Drawer ─────────────
+  let activeNotesEditor = null;
+
+  function destroyNotesEditor() {
+    if (activeNotesEditor && activeNotesEditor.destroy) {
+      activeNotesEditor.destroy();
+    }
+    activeNotesEditor = null;
+  }
+
   function openDrawer(slug) {
     const p = PROBLEMS_BY_SLUG.get(slug);
     if (!p) return;
+    destroyNotesEditor();
     state.drawerMode = "problem";
     state.drawerSlug = slug;
     el.drawerPrevBtn.classList.remove("hidden");
@@ -1598,11 +1616,28 @@
     renderDrawer(p);
   }
 
+  function openNotesDrawer(slug) {
+    const p = PROBLEMS_BY_SLUG.get(slug);
+    if (!p) return;
+    destroyNotesEditor();
+    state.drawerMode = "notes";
+    state.drawerSlug = slug;
+    el.drawerPrevBtn.classList.remove("hidden");
+    el.drawerNextBtn.classList.remove("hidden");
+    el.drawerHeaderTitle.textContent = "Notes";
+    el.drawerHeaderTitle.classList.remove("hidden");
+    el.detailDrawer.setAttribute("aria-label", "Problem notes");
+    el.drawerBackdrop.classList.remove("hidden");
+    el.detailDrawer.classList.remove("hidden");
+    renderNotesDrawer(p);
+  }
+
   function openPlanDrawer() {
     if (filteredProblems.length === 0) {
       showToast("No matching problems to build a plan");
       return;
     }
+    destroyNotesEditor();
     state.drawerMode = "plan";
     state.drawerSlug = null;
     el.drawerPrevBtn.classList.add("hidden");
@@ -1616,6 +1651,7 @@
   }
 
   function closeDrawer() {
+    destroyNotesEditor();
     state.drawerMode = null;
     state.drawerSlug = null;
     el.drawerBackdrop.classList.add("hidden");
@@ -1623,11 +1659,13 @@
   }
 
   function stepDrawer(delta) {
-    if (state.drawerMode !== "problem" || !state.drawerSlug || filteredProblems.length === 0) return;
+    if ((state.drawerMode !== "problem" && state.drawerMode !== "notes") || !state.drawerSlug || filteredProblems.length === 0) return;
     const idx = filteredProblems.findIndex((x) => x.slug === state.drawerSlug);
     if (idx === -1) return;
     const nextIdx = (idx + delta + filteredProblems.length) % filteredProblems.length;
-    openDrawer(filteredProblems[nextIdx].slug);
+    const nextSlug = filteredProblems[nextIdx].slug;
+    if (state.drawerMode === "notes") openNotesDrawer(nextSlug);
+    else openDrawer(nextSlug);
   }
 
   function isRecent3m(p) {
@@ -1979,6 +2017,120 @@
     });
   }
 
+  function renderNotesDrawer(p) {
+    const st = getStatus(p.slug);
+    const bm = isBookmarked(p.slug);
+    const initialNote = getNote(p.slug);
+    const listIdx = filteredProblems.findIndex((x) => x.slug === p.slug);
+    el.drawerPrevBtn.disabled = listIdx === -1 || filteredProblems.length < 2;
+    el.drawerNextBtn.disabled = listIdx === -1 || filteredProblems.length < 2;
+
+    el.drawerContent.innerHTML = `
+      <div class="notes-panel">
+        <div>
+          <h2 class="drawer-title">
+            ${p.id ? `<span class="drawer-id">#${p.id}</span>` : ""}${esc(p.title)}
+          </h2>
+        </div>
+        <div class="drawer-badges">
+          ${renderDiffPill(p.diff)}
+          ${p.paid ? lockBadgeHtml() : `<span class="cat-badge">Free</span>`}
+          <span class="cat-badge">${esc(p.catName)}</span>
+        </div>
+        <div class="notes-meta-row">
+          <div class="drawer-actions">
+            <a class="btn btn-primary btn-sm" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">Open Problem ↗</a>
+            <button type="button" class="btn btn-sm" id="notesDetailsBtn">Details</button>
+            <button type="button" class="btn btn-sm" id="notesBmBtn">${bm ? "★ Saved" : "☆ Save"}</button>
+            <button type="button" class="btn btn-sm" id="copyNoteBtn">Copy</button>
+            <button type="button" class="btn btn-sm" id="clearNoteBtn" ${initialNote.trim() ? "" : "disabled"}>Clear</button>
+          </div>
+          <div class="status-seg" id="notesStatusSeg">
+            <button type="button" data-st="todo" class="${st === "todo" ? "active" : ""}">Todo</button>
+            <button type="button" data-st="attempted" class="s-attempted ${st === "attempted" ? "active" : ""}">Attempted</button>
+            <button type="button" data-st="solved" class="s-solved ${st === "solved" ? "active" : ""}">Solved</button>
+          </div>
+        </div>
+        <div id="notesEditorMount" class="notes-editor-wrap"></div>
+      </div>
+    `;
+
+    $("notesDetailsBtn").onclick = () => openDrawer(p.slug);
+    $("notesBmBtn").onclick = () => {
+      toggleBookmark(p.slug);
+      renderNotesDrawer(p);
+      recompute(false);
+    };
+    $("notesStatusSeg").querySelectorAll("button").forEach((b) => {
+      b.onclick = () => {
+        setStatus(p.slug, b.dataset.st);
+        renderNotesDrawer(p);
+        recompute(false);
+      };
+    });
+
+    const clearBtn = $("clearNoteBtn");
+    const copyBtn = $("copyNoteBtn");
+    const mountEl = $("notesEditorMount");
+
+    const persistNote = debounce((text) => {
+      setNote(p.slug, text);
+      if (activeNotesEditor) {
+        activeNotesEditor.setSaveStatus(text.trim() ? "Saved" : "Auto-saved locally", false);
+      }
+      clearBtn.disabled = !text.trim();
+      if (state.view === "table" || state.view === "cards") renderProblemViews();
+    }, 250);
+
+    if (window.NotesEditor) {
+      activeNotesEditor = window.NotesEditor.mount(mountEl, {
+        value: initialNote,
+        fontSize: state.noteFontSize,
+        mode: state.noteMode,
+        onFontSizeChange: (sz) => {
+          state.noteFontSize = sz;
+          saveUserState();
+        },
+        onModeChange: (m) => {
+          state.noteMode = m;
+          saveUserState();
+        },
+        onChange: (text) => {
+          if (activeNotesEditor) activeNotesEditor.setSaveStatus("Saving…", true);
+          clearBtn.disabled = !text.trim();
+          persistNote(text);
+        },
+      });
+      activeNotesEditor.setSaveStatus(initialNote.trim() ? "Saved" : "Auto-saved locally", false);
+    }
+
+    copyBtn.onclick = async () => {
+      const val = activeNotesEditor ? activeNotesEditor.getValue() : getNote(p.slug);
+      if (!val.trim()) {
+        showToast("Note is empty");
+        return;
+      }
+      try {
+        await navigator.clipboard.writeText(val);
+        showToast("Copied Markdown note");
+      } catch {
+        showToast("Clipboard unavailable");
+      }
+    };
+
+    clearBtn.onclick = () => {
+      if (!confirm("Clear your notes for this problem?")) return;
+      setNote(p.slug, "");
+      if (activeNotesEditor) {
+        activeNotesEditor.setValue("");
+        activeNotesEditor.setSaveStatus("Auto-saved locally", false);
+      }
+      clearBtn.disabled = true;
+      if (state.view === "table" || state.view === "cards") renderProblemViews();
+      showToast("Note cleared");
+    };
+  }
+
   function renderDrawer(p) {
     const st = getStatus(p.slug);
     const bm = isBookmarked(p.slug);
@@ -2024,6 +2176,7 @@
         <a class="btn btn-primary" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">Open Problem ↗</a>
         ${p.sol ? `<a class="btn" href="${esc(SOL_BASE + p.sol)}" target="_blank" rel="noopener noreferrer">Doocs Solution ↗</a>` : ""}
         <button type="button" class="btn" id="drawerBmBtn">${bm ? "★ Bookmarked" : "☆ Bookmark"}</button>
+        <button type="button" class="btn" id="drawerOpenNotesBtn">${getNote(p.slug) ? "Notes ●" : "Notes"}</button>
       </div>
       <div>
         <div class="drawer-section-title">Progress Status</div>
@@ -2056,10 +2209,6 @@
                 .join("")}</div>`
             : `<span class="tags-hidden-msg">No topic tags listed (${esc(p.catName)})</span>`
         }
-      </div>
-      <div>
-        <div class="drawer-section-title"><span>Personal Notes</span><span class="filter-sub">Auto-saved locally</span></div>
-        <textarea id="drawerNotesInput" class="drawer-notes" placeholder="Key insight, time/space complexity, edge cases, pitfalls…">${esc(getNote(p.slug))}</textarea>
       </div>
       <div>
         <div class="drawer-section-title">
@@ -2100,6 +2249,7 @@
       renderDrawer(p);
       recompute(false);
     };
+    $("drawerOpenNotesBtn").onclick = () => openNotesDrawer(p.slug);
     $("drawerStatusSeg").querySelectorAll("button").forEach((b) => {
       b.onclick = () => {
         setStatus(p.slug, b.dataset.st);
@@ -2107,14 +2257,6 @@
         recompute(false);
       };
     });
-    const notesEl = $("drawerNotesInput");
-    notesEl.addEventListener(
-      "input",
-      debounce(() => {
-        setNote(p.slug, notesEl.value);
-        if (state.view === "table") renderProblemViews();
-      }, 250)
-    );
     el.drawerContent.querySelectorAll("[data-drawer-pat]").forEach((btn) => {
       btn.onclick = () => {
         const pi = Number(btn.dataset.drawerPat);
@@ -2750,6 +2892,11 @@
         recompute(true);
         return;
       }
+      const openNotesBtn = e.target.closest("[data-open-notes]");
+      if (openNotesBtn) {
+        openNotesDrawer(openNotesBtn.dataset.openNotes);
+        return;
+      }
       const openBtn = e.target.closest("[data-open]");
       if (openBtn) {
         openDrawer(openBtn.dataset.open);
@@ -3006,7 +3153,7 @@
         e.preventDefault();
         el.searchInput.focus();
         el.searchInput.select();
-      } else if (state.drawerMode === "problem" && state.drawerSlug && !typing) {
+      } else if ((state.drawerMode === "problem" || state.drawerMode === "notes") && state.drawerSlug && !typing) {
         if (e.key === "ArrowLeft") stepDrawer(-1);
         else if (e.key === "ArrowRight") stepDrawer(1);
       }
