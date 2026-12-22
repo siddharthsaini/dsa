@@ -1330,6 +1330,8 @@ button { cursor: pointer; background: none; border: none; padding: 0; }
 }
 
 /* ── Zen Mode ────────────────────────────────────────────────── */
+.zen-clear-btn { display: none; }
+html.zen-mode .zen-clear-btn:not(.hidden) { display: inline-flex; }
 .btn.zen-active {
   background: var(--accent-soft);
   border-color: rgba(99, 102, 241, 0.5);

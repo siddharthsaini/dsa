@@ -571,6 +571,7 @@
     hideDiffToggle: $("hideDiffToggle"),
     sortSelect: $("sortSelect"),
     clearSortBtn: $("clearSortBtn"),
+    zenClearBtn: $("zenClearBtn"),
     resultSummary: $("resultSummary"),
     tableView: $("tableView"),
     tableBody: $("tableBody"),
@@ -907,6 +908,10 @@
     }
 
     el.clearFiltersBtn.classList.toggle("hidden", !hasAnyFilter());
+    if (el.zenClearBtn) {
+      const canReset = hasAnyFilter() || state.sortBy !== "companies" || state.sortDir !== "desc";
+      el.zenClearBtn.classList.toggle("hidden", !canReset);
+    }
     if (initialized) {
       saveUserState();
     }
@@ -2059,7 +2064,7 @@
       <div>
         <div class="drawer-section-title">
           <span>Company Frequencies (${compRows.length})</span>
-          <span class="filter-sub">Click header to sort</span>
+          <span class="filter-sub">0–100 relative score (100 = most asked) · click header to sort</span>
         </div>
         <table class="drawer-comp-table">
           <thead>
@@ -2650,6 +2655,7 @@
     });
 
     el.clearFiltersBtn.onclick = clearAllFilters;
+    if (el.zenClearBtn) el.zenClearBtn.onclick = clearAllFilters;
     el.emptyResetBtn.onclick = clearAllFilters;
     el.resetFiltersMenuBtn.onclick = () => {
       clearAllFilters();
