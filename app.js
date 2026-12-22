@@ -313,7 +313,7 @@
     view: "table", // table | cards | patterns | topics | companies
     page: 1,
     pageSize: 50,
-    theme: "dark",
+    theme: "light",
     compSearch: "",
     patSearch: "",
     topicSearch: "",
