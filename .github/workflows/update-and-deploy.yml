@@ -105,8 +105,9 @@ jobs:
       - name: Prepare static site artifact
         run: |
           set -euo pipefail
-          mkdir -p _site
+          mkdir -p _site/assets
           cp index.html styles.css app.js data.js .nojekyll _site/
+          cp assets/logo.png _site/assets/
 
       - name: Configure Pages
         uses: actions/configure-pages@v5
