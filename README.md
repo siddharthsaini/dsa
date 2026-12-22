@@ -11,7 +11,7 @@ A fast, static web interface to search, filter, sort, and track **company-tagged
 | --- | --- |
 | ![problemManager Dark Mode](assets/screenshot-dark.png) | ![problemManager Light Mode](assets/screenshot-light.png) | -->
 
-![problemManager screenshot](assets/screenshot-main.png)
+![problemManager screenshot](assets/screenshot.png)
 
 ## Features
 
