@@ -570,6 +570,7 @@
     hideTagsToggle: $("hideTagsToggle"),
     hideDiffToggle: $("hideDiffToggle"),
     sortSelect: $("sortSelect"),
+    clearSortBtn: $("clearSortBtn"),
     resultSummary: $("resultSummary"),
     tableView: $("tableView"),
     tableBody: $("tableBody"),
@@ -1174,6 +1175,9 @@
     const combined = `${state.sortBy}:${state.sortDir}`;
     if ([...el.sortSelect.options].some((o) => o.value === combined)) {
       el.sortSelect.value = combined;
+    }
+    if (el.clearSortBtn) {
+      el.clearSortBtn.classList.toggle("hidden", combined === "companies:desc");
     }
   }
 
@@ -2675,13 +2679,20 @@
       }
     };
 
-    // Sort select
+    // Sort select & reset
     el.sortSelect.onchange = () => {
       const [sb, sd] = el.sortSelect.value.split(":");
       state.sortBy = sb;
       state.sortDir = sd;
       recompute(true);
     };
+    if (el.clearSortBtn) {
+      el.clearSortBtn.onclick = () => {
+        state.sortBy = "companies";
+        state.sortDir = "desc";
+        recompute(true);
+      };
+    }
 
     // Sortable table column headers
     document.querySelectorAll(".data-table thead th.sortable").forEach((th) => {
