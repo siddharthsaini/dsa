@@ -732,15 +732,19 @@
 
     if (!skipComp && state.compInclude.size > 0) {
       let hitCount = 0;
+      let anyTimeHitCount = 0;
       for (const ci of state.compInclude) {
         const vals = p.compMap.get(ci);
-        if (vals && (state.win === "all" || vals[wi] > 0)) hitCount++;
+        if (vals) {
+          anyTimeHitCount++;
+          if (state.win === "all" || vals[wi] > 0) hitCount++;
+        }
       }
       if (state.compMode === "all") {
         if (hitCount !== state.compInclude.size) return false;
       } else if (state.compMode === "xor") {
         if (state.compInclude.size >= 2) {
-          if (hitCount === 0 || hitCount === state.compInclude.size) return false;
+          if (hitCount === 0 || anyTimeHitCount === state.compInclude.size) return false;
         } else if (hitCount === 0) {
           return false;
         }
