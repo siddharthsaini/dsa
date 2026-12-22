@@ -1099,7 +1099,7 @@ button { cursor: pointer; background: none; border: none; padding: 0; }
   gap: 4px;
   font-size: 11.5px;
   color: var(--text-muted);
-  margin-bottom: -12px;   /* cancels .main-panel's gap after the footer */
+  /*margin-bottom: -12px;   /* cancels .main-panel's gap after the footer */ */
 }
 .app-footer > span:first-child {
   display: flex;
