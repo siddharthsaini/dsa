@@ -267,6 +267,8 @@
     let fontSize = Number(opts.fontSize) || 15;
     let activeBlockIdx = null;
     let activeTextarea = null;
+    let isRendering = false;
+    let renderToken = 0;
     let destroyed = false;
 
     const blocksFromRaw = () => parseBlocks(rawText);
@@ -519,6 +521,8 @@
 
     function renderLiveMode(focusSpec) {
       modeBtn.classList.remove("active");
+      ++renderToken;
+      isRendering = true;
       blocks = blocksFromRaw();
       if (focusSpec && typeof focusSpec.idx === "number") {
         activeBlockIdx = Math.max(0, Math.min(blocks.length - 1, focusSpec.idx));
@@ -529,10 +533,11 @@
       const rowsHtml = blocks
         .map((b, idx) => {
           const isActive = idx === activeBlockIdx;
+          const isMulti = !isActive && (b.kind === "code" || b.kind === "table");
           const gutterNums = Array.from({ length: b.lineCount }, (_v, li) =>
             `<div class="md-gnum ${isActive ? "active" : ""}">${b.startLine + li}</div>`
           ).join("");
-          return `<div class="md-row ${isActive ? "is-active" : ""}" data-block-idx="${idx}">
+          return `<div class="md-row ${isActive ? "is-active" : ""} ${isMulti ? "is-multi" : ""}" data-block-idx="${idx}">
             <div class="md-gutter" aria-hidden="true">${gutterNums}</div>
             <div class="md-content">${
               isActive
@@ -544,6 +549,7 @@
         .join("");
 
       bodyEl.innerHTML = `<div class="md-live-wrap">${rowsHtml}<div class="md-tail-pad" data-md-tail="1" title="Click to add a new line"></div></div>`;
+      isRendering = false;
 
       activeTextarea = null;
       if (activeBlockIdx !== null) {
@@ -587,12 +593,13 @@
           ["click", "keyup", "select"].forEach((ev) => ta.addEventListener(ev, syncActiveStats));
 
           ta.addEventListener("blur", (e) => {
+            if (destroyed || isRendering || ta !== activeTextarea) return;
             // Keep active if focus moved to toolbar button so toolbar can act on this block
             if (e.relatedTarget && toolbar.contains(e.relatedTarget)) return;
-            if (destroyed) return;
-            const prevIdx = activeBlockIdx;
+            const blurRenderToken = renderToken;
             setTimeout(() => {
-              if (destroyed || mode !== "live" || activeBlockIdx !== prevIdx) return;
+              if (destroyed || mode !== "live" || renderToken !== blurRenderToken) return;
+              if (ta !== activeTextarea) return;
               if (document.activeElement === ta || toolbar.contains(document.activeElement)) return;
               activeBlockIdx = null;
               renderLiveMode();
@@ -626,7 +633,7 @@
               blocks[activeBlockIdx].raw = before;
               blocks.splice(targetIdx, 0, { kind: "line", raw: nextLine, startLine: 1, lineCount: 1 });
               syncRawFromBlocks();
-              renderLiveMode({ idx: targetIdx, pos: targetPos });
+              renderLiveMode({ idx: targetIdx, pos: targetPos, fromEnter: true });
               return true;
             },
             (e) => {
@@ -662,6 +669,23 @@
           ta.focus();
           const pos = focusSpec && typeof focusSpec.pos === "number" ? Math.min(ta.value.length, focusSpec.pos) : ta.value.length;
           ta.setSelectionRange(pos, pos);
+          if (focusSpec && focusSpec.fromEnter) {
+            let activeSwallow = true;
+            const onStrayBreak = (ev) => {
+              if (activeSwallow && (ev.inputType === "insertLineBreak" || ev.inputType === "insertParagraph")) {
+                ev.preventDefault();
+                activeSwallow = false;
+              }
+            };
+            ta.addEventListener("beforeinput", onStrayBreak, { once: true });
+            ta.addEventListener("keypress", (ev) => {
+              if (activeSwallow && ev.key === "Enter") {
+                ev.preventDefault();
+                activeSwallow = false;
+              }
+            }, { once: true });
+            setTimeout(() => { activeSwallow = false; }, 50);
+          }
           syncActiveStats();
         }
       } else {
