@@ -1770,9 +1770,10 @@ html.zen-mode .problem-link {
 
 /* ── Code tiles: Paper (light) & Nord (dark) syntax themes ───── */
 html .md-codeblock {
-  --code-bg: #fdf6e3; --code-fg: #2b2b2b; --code-border: #eee3c0;
-  --tok-kw: #bf1a9b; --tok-ty: #1f4fd1; --tok-fn: #1f4fd1; --tok-num: #8b00c9;
-  --tok-str: #2f7d32; --tok-cm: #93a1a1; --tok-pp: #bf1a9b; --tok-lit: #8b00c9;
+  --code-bg: #faf9f7; --code-fg: #1f1f1f; --code-border: #ebe9e4;
+  --tok-kw: #0b6e99; --tok-ty: #0b6e99; --tok-fn: #d6335c; --tok-cls: #d6335c; --tok-num: #990055;
+  --tok-str: #3a7d1e; --tok-cm: #6b7b8c; --tok-pp: #0b6e99; --tok-lit: #990055;
+  --tok-op: #9a6b2f; --tok-pu: #858585;
   background: var(--code-bg);
   color: var(--code-fg);
   border-color: var(--code-border);
@@ -1783,7 +1784,8 @@ html .md-codeblock {
 }
 html[data-theme="dark"] .md-codeblock {
   --code-bg: #2b303b; --code-fg: #d8dee9; --code-border: #3b4252;
-  --tok-kw: #81a1c1; --tok-ty: #8fbcbb; --tok-fn: #8fbcbb; --tok-num: #b48ead;
+  --tok-kw: #81a1c1; --tok-ty: #8fbcbb; --tok-fn: #8fbcbb; --tok-cls: #8fbcbb; --tok-num: #b48ead;
+  --tok-op: #d8dee9; --tok-pu: #d8dee9;
   --tok-str: #a3be8c; --tok-cm: #616e88; --tok-pp: #5e81ac; --tok-lit: #81a1c1;
 }
 .md-codeblock code { background: transparent; color: inherit; border: 0; padding: 0; font-family: inherit; }
@@ -1796,3 +1798,7 @@ html[data-theme="dark"] .md-codeblock {
 .md-codeblock .tok-pp { color: var(--tok-pp); }
 .md-codeblock .tok-lit { color: var(--tok-lit); }
 .md-codeblock .md-code-lang { color: var(--tok-cm); }
+
+.md-codeblock .tok-cls { color: var(--tok-cls); }
+.md-codeblock .tok-op { color: var(--tok-op); }
+.md-codeblock .tok-pu { color: var(--tok-pu); }

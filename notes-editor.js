@@ -119,7 +119,7 @@
   const LANGS = {
     cpp: {
       kw: wordSet(C_KW),
-      ty: wordSet("int long short char bool float double void unsigned signed size_t string vector map unordered_map set unordered_set multiset multimap queue deque stack priority_queue pair tuple array bitset list wchar_t int8_t int16_t int32_t int64_t uint8_t uint16_t uint32_t uint64_t ll ull ListNode TreeNode Node"),
+      ty: wordSet("int long short char bool float double void unsigned signed size_t wchar_t int8_t int16_t int32_t int64_t uint8_t uint16_t uint32_t uint64_t ll ull auto"),
       lit: wordSet("true false nullptr NULL"),
       cm: "c",
       pp: true,
@@ -188,7 +188,11 @@
     parts.push(cfg.pp ? "(^[ \\t]*#[ \\t]*\\w+)" : cfg.ann ? "(@\\w+)" : "(\\b\\B)"); // 4 preproc/annotation
     parts.push("(0[xX][0-9a-fA-F_]+|0[bB][01_]+|\\d[\\d_]*\\.?\\d*(?:[eE][+-]?\\d+)?[fFlLuUn]*)"); // 5 number
     parts.push("([A-Za-z_$][\\w$]*)"); // 6 ident
+    parts.push("([=+\\-*/%<>!&|^~?]+)"); // 7 operator
+    parts.push("([\\[\\](){};,.:])"); // 8 punctuation
     const re = new RegExp(parts.join("|"), "gm");
+    const DECL = new Set(["class", "struct", "interface", "enum", "record", "namespace", "def"]);
+    let prevWord = "";
 
     let out = "";
     let last = 0;
@@ -210,10 +214,14 @@
         if (cfg.kw.has(w)) cls = "tok-kw";
         else if (cfg.lit.has(w)) cls = "tok-lit";
         else if (cfg.ty.has(w)) cls = "tok-ty";
+        else if (DECL.has(prevWord) && prevWord !== "def") cls = "tok-cls";
         else if (next) cls = "tok-fn";
-        else if (/^[A-Z][A-Za-z0-9_]*$/.test(w) && w.length > 1 && /[a-z]/.test(w)) cls = "tok-ty";
+        else if (/^[A-Z][A-Za-z0-9_]*$/.test(w) && w.length > 1 && /[a-z]/.test(w)) cls = "tok-cls";
+        prevWord = w;
         out += cls ? `<span class="${cls}">${txt}</span>` : txt;
-      } else out += txt;
+      } else if (m[7]) out += `<span class="tok-op">${txt}</span>`;
+      else if (m[8]) out += `<span class="tok-pu">${txt}</span>`;
+      else out += txt;
     }
     out += esc(code.slice(last));
     return out;
