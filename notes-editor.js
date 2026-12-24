@@ -1,4 +1,4 @@
-/* Lightweight zero-dependency Markdown Viewer & Notepad */
+/* Lightweight zero-dependency Markdown Viewer, Live Partial-Preview & Raw Notepad */
 (function () {
   "use strict";
 
@@ -135,7 +135,7 @@
     }
 
     if (/^\s*(?:---+|___+|\*\*\*+)\s*$/.test(raw)) {
-      return `<hr class="md-hr">`;
+      return `<div class="md-hr-wrap"><hr class="md-hr"></div>`;
     }
 
     const hMatch = raw.match(/^(#{1,3})\s+(.*)$/);
@@ -386,7 +386,6 @@
       return;
     }
 
-    // Single-line selection or collapsed cursor
     if (isInlineWrapped(selected, before, after)) {
       const inner = selected.slice(before.length, selected.length - after.length);
       applyTextareaEdit(ta, val.slice(0, s) + inner + val.slice(e), s, s + inner.length);
@@ -475,11 +474,15 @@
 
   function mount(container, opts) {
     let rawText = String(opts.value || "");
+    let mode = opts.mode === "raw" ? "raw" : "live";
     let fontSize = Number(opts.fontSize) || 15;
-    let previewMode = false;
+    let activeBlockIdx = null;
     let activeTextarea = null;
+    let isRendering = false;
+    let renderToken = 0;
     let destroyed = false;
     let resizeObserver = null;
+    let blocks = parseBlocks(rawText);
 
     container.innerHTML = `
       <div class="md-notepad">
@@ -532,7 +535,7 @@
             <button type="button" class="md-tb-btn" data-cmd="font-inc" title="Increase font size">+</button>
           </div>
           <div class="md-tb-right">
-            <button type="button" class="md-tb-btn md-mode-btn" data-cmd="toggle-preview" title="Preview rendered Markdown" aria-pressed="false">#</button>
+            <button type="button" class="md-tb-btn md-mode-btn" data-cmd="toggle-raw" title="Toggle Raw Markdown / Live Preview">#</button>
           </div>
         </div>
         <div class="md-body" style="--md-font-size:${fontSize}px"></div>
@@ -553,7 +556,7 @@
     const toolbar = root.querySelector(".md-toolbar");
     const bodyEl = root.querySelector(".md-body");
     const fontValEl = root.querySelector(".md-font-val");
-    const previewBtn = root.querySelector("[data-cmd='toggle-preview']");
+    const modeBtn = root.querySelector("[data-cmd='toggle-raw']");
     const wordsEl = root.querySelector(".md-status-words");
     const charsEl = root.querySelector(".md-status-chars");
     const posEl = root.querySelector(".md-status-pos");
@@ -569,7 +572,7 @@
     function updateToolbarHeadingHighlight(lineText) {
       const lvl = detectHeadingLevel(lineText);
       toolbar.querySelectorAll("[data-cmd='h1'],[data-cmd='h2'],[data-cmd='h3']").forEach((btn) => {
-        btn.classList.toggle("active", !previewMode && btn.dataset.cmd === `h${lvl}`);
+        btn.classList.toggle("active", btn.dataset.cmd === `h${lvl}`);
       });
     }
 
@@ -577,7 +580,7 @@
       const w = countWords(rawText);
       wordsEl.textContent = `${w} ${w === 1 ? "word" : "words"}`;
       charsEl.textContent = `${rawText.length} ${rawText.length === 1 ? "character" : "characters"}`;
-      posEl.textContent = previewMode ? "Preview" : `Ln ${ln || 1}, Col ${col || 1}`;
+      posEl.textContent = `Ln ${ln || 1}, Col ${col || 1}`;
       updateToolbarHeadingHighlight(lineText || "");
     }
 
@@ -586,39 +589,222 @@
       saveEl.classList.toggle("saving", Boolean(isSaving));
     }
 
-    function renderPreviewPane() {
-      disconnectObserver();
-      activeTextarea = null;
-      previewBtn.classList.add("active");
-      previewBtn.setAttribute("aria-pressed", "true");
-      previewBtn.title = "Back to Markdown editor";
-      bodyEl.innerHTML = `<div class="md-preview-inline">${
-        rawText.trim()
-          ? renderMarkdown(rawText)
-          : `<div class="md-empty-msg">Nothing to preview yet — click # to write notes.</div>`
-      }</div>`;
-      updateStats(1, 1, "");
+    function syncRawFromBlocks() {
+      rawText = blocks.map((b) => b.raw).join("\n");
+      let ln = 1;
+      blocks.forEach((b) => {
+        b.startLine = ln;
+        b.lineCount = b.raw.split("\n").length;
+        ln += b.lineCount;
+      });
+      if (opts.onChange) opts.onChange(rawText);
     }
 
-    function renderEditorPane(focusPos) {
+    function autoResize(ta) {
+      ta.style.height = "0px";
+      ta.style.height = Math.max(24, ta.scrollHeight) + "px";
+    }
+
+    function setMode(nextMode, selRange) {
+      mode = nextMode === "raw" ? "raw" : "live";
+      if (opts.onModeChange) opts.onModeChange(mode);
+      if (mode === "raw") {
+        renderRawMode(selRange);
+      } else {
+        activeBlockIdx = null;
+        renderLiveMode();
+      }
+    }
+
+    function switchToRawWithSelectAll() {
+      setMode("raw", { start: 0, end: rawText.length });
+    }
+
+    function getLiveSelectedBlockRange() {
+      const sel = window.getSelection ? window.getSelection() : null;
+      if (!sel || sel.isCollapsed || !sel.rangeCount) return null;
+      const range = sel.getRangeAt(0);
+      if (!bodyEl.contains(range.startContainer) && !bodyEl.contains(range.endContainer)) return null;
+      const findIdx = (node) => {
+        const elNode = node && node.nodeType === 1 ? node : node ? node.parentElement : null;
+        const row = elNode && elNode.closest ? elNode.closest(".md-row[data-block-idx]") : null;
+        return row ? Number(row.dataset.blockIdx) : null;
+      };
+      const a = findIdx(range.startContainer);
+      const b = findIdx(range.endContainer);
+      if (a === null && b === null) return null;
+      const s = a === null ? b : b === null ? a : Math.min(a, b);
+      const e = a === null ? b : b === null ? a : Math.max(a, b);
+      return { start: s, end: e, text: sel.toString() };
+    }
+
+    function blockOffsetsInRaw(startIdx, endIdx) {
+      let pos = 0;
+      let startPos = 0;
+      let endPos = rawText.length;
+      for (let i = 0; i < blocks.length; i++) {
+        if (i === startIdx) startPos = pos;
+        pos += blocks[i].raw.length;
+        if (i === endIdx) {
+          endPos = pos;
+          break;
+        }
+        pos += 1; // newline
+      }
+      return { startPos, endPos };
+    }
+
+    function deleteSelectedLiveBlocks(selInfo) {
+      const s = selInfo.start;
+      const e = selInfo.end;
+      blocks.splice(s, e - s + 1, { kind: "line", raw: "", startLine: 1, lineCount: 1 });
+      syncRawFromBlocks();
+      if (window.getSelection) window.getSelection().removeAllRanges();
+      renderLiveMode({ idx: Math.min(s, blocks.length - 1), pos: 0 });
+    }
+
+    // Measure actual rendered visual positions inside each live block so every gutter number aligns cleanly
+    function alignLiveGutters() {
+      if (destroyed || mode !== "live") return;
+      const rows = bodyEl.querySelectorAll(".md-row");
+      rows.forEach((row) => {
+        const bi = Number(row.dataset.blockIdx);
+        const b = blocks[bi];
+        const gutter = row.querySelector(".md-gutter");
+        const content = row.querySelector(".md-content");
+        if (!b || !gutter || !content) return;
+
+        const isActive = bi === activeBlockIdx;
+        if (isActive) {
+          gutter.classList.remove("is-positioned");
+          gutter.style.height = "";
+          return;
+        }
+
+        const rowRect = row.getBoundingClientRect();
+        if (rowRect.height === 0) return;
+
+        // Code block: align code line numbers inside <pre> padding
+        if (b.kind === "code") {
+          const pre = content.querySelector(".md-codeblock");
+          const codeEl = content.querySelector("code");
+          if (pre && codeEl) {
+            const preRect = pre.getBoundingClientRect();
+            const cs = getComputedStyle(pre);
+            const padTop = parseFloat(cs.paddingTop) || 0;
+            const bTop = parseFloat(cs.borderTopWidth) || 0;
+            const lh = parseFloat(cs.lineHeight) || fontSize * 0.86 * 1.55;
+            const rawLines = b.raw.split("\n");
+            const hasClosing = rawLines.length > 1 && /^```\s*$/.test(rawLines[rawLines.length - 1]);
+            const bodyCount = Math.max(1, rawLines.length - (hasClosing ? 2 : 1));
+            const topInRow = preRect.top - rowRect.top;
+            const items = [];
+            for (let li = 0; li < rawLines.length; li++) {
+              const num = b.startLine + li;
+              let y;
+              let h = lh;
+              if (li === 0) {
+                y = topInRow + bTop + Math.max(0, (padTop - lh) / 2);
+                h = Math.max(12, Math.min(lh, padTop || lh));
+              } else if (hasClosing && li === rawLines.length - 1) {
+                y = preRect.bottom - rowRect.top - padTop;
+                h = Math.max(12, padTop || lh);
+              } else {
+                const bodyIdx = li - 1;
+                y = topInRow + bTop + padTop + bodyIdx * lh;
+              }
+              const isFence = li === 0 || (hasClosing && li === rawLines.length - 1);
+              items.push(
+                `<div class="md-gnum md-gnum-abs ${isFence ? "is-dim" : ""}" style="top:${y.toFixed(1)}px;height:${h.toFixed(1)}px;line-height:${h.toFixed(1)}px">${num}</div>`
+              );
+            }
+            gutter.classList.add("is-positioned");
+            gutter.style.height = `${Math.ceil(rowRect.height)}px`;
+            gutter.innerHTML = items.join("");
+            return;
+          }
+        }
+
+        // Table: align gutter numbers to each actual <tr> row (skipping the | --- | separator visually)
+        if (b.kind === "table") {
+          const table = content.querySelector(".md-table");
+          if (table) {
+            const headRow = table.querySelector("thead tr");
+            const bodyRows = table.querySelectorAll("tbody tr");
+            const items = [];
+            if (headRow) {
+              const r = headRow.getBoundingClientRect();
+              const y = r.top - rowRect.top;
+              items.push(
+                `<div class="md-gnum md-gnum-abs" style="top:${y.toFixed(1)}px;height:${r.height.toFixed(1)}px;line-height:${r.height.toFixed(1)}px">${b.startLine}</div>`
+              );
+            }
+            bodyRows.forEach((tr, ri) => {
+              const r = tr.getBoundingClientRect();
+              const y = r.top - rowRect.top;
+              const num = b.startLine + 2 + ri;
+              items.push(
+                `<div class="md-gnum md-gnum-abs" style="top:${y.toFixed(1)}px;height:${r.height.toFixed(1)}px;line-height:${r.height.toFixed(1)}px">${num}</div>`
+              );
+            });
+            gutter.classList.add("is-positioned");
+            gutter.style.height = `${Math.ceil(rowRect.height)}px`;
+            gutter.innerHTML = items.join("");
+            return;
+          }
+        }
+
+        // Horizontal rule: center line number on the rule line
+        if (/^\s*(?:---+|___+|\*\*\*+)\s*$/.test(b.raw)) {
+          const hr = content.querySelector(".md-hr");
+          if (hr) {
+            const hrRect = hr.getBoundingClientRect();
+            const mid = hrRect.top + hrRect.height / 2 - rowRect.top;
+            const lh = fontSize * 1.65;
+            gutter.classList.add("is-positioned");
+            gutter.style.height = `${Math.ceil(rowRect.height)}px`;
+            gutter.innerHTML = `<div class="md-gnum md-gnum-abs" style="top:${(mid - lh / 2).toFixed(1)}px;height:${lh.toFixed(1)}px;line-height:${lh.toFixed(1)}px">${b.startLine}</div>`;
+            return;
+          }
+        }
+
+        // Single-line rendered elements (headings, tasks, bullets, numbered, quotes, paragraphs):
+        // align center of gutter number with center of first visual line of content
+        const target =
+          content.querySelector(".md-h, .md-task-text, .md-li-text, .md-quote, .md-p, .md-empty") ||
+          content;
+        const tRect = target.getBoundingClientRect();
+        const tCs = getComputedStyle(target);
+        const padT = parseFloat(tCs.paddingTop) || 0;
+        const tLh = parseFloat(tCs.lineHeight) || tRect.height || fontSize * 1.65;
+        const firstLineMid = tRect.top - rowRect.top + padT + Math.min(tLh, tRect.height - padT) / 2;
+        const gLh = 18;
+        gutter.classList.add("is-positioned");
+        gutter.style.height = `${Math.ceil(rowRect.height)}px`;
+        gutter.innerHTML = `<div class="md-gnum md-gnum-abs" style="top:${(firstLineMid - gLh / 2).toFixed(1)}px;height:${gLh}px;line-height:${gLh}px">${b.startLine}</div>`;
+      });
+    }
+
+    function renderRawMode(selRange) {
       disconnectObserver();
-      previewBtn.classList.remove("active");
-      previewBtn.setAttribute("aria-pressed", "false");
-      previewBtn.title = "Preview rendered Markdown";
+      activeBlockIdx = null;
+      modeBtn.classList.add("active");
+      modeBtn.setAttribute("aria-pressed", "true");
+      modeBtn.title = "Switch to Live partial-Markdown editor";
       bodyEl.innerHTML = `
-        <div class="md-editor-wrap">
-          <div class="md-editor-gutter" aria-hidden="true"></div>
-          <div class="md-editor-area">
-            <div class="md-editor-active-line" aria-hidden="true"></div>
+        <div class="md-raw-wrap">
+          <div class="md-raw-gutter" aria-hidden="true"></div>
+          <div class="md-raw-editor-area">
+            <div class="md-raw-active-line" aria-hidden="true"></div>
             <div class="md-line-mirror" aria-hidden="true"></div>
-            <textarea class="md-textarea" spellcheck="true" placeholder="Write Markdown notes here… (# heading, **bold**, - [ ] checklist, \`\`\`code\`\`\`)"></textarea>
+            <textarea class="md-raw-textarea" spellcheck="true" placeholder="Write Markdown notes here… (# heading, **bold**, - [ ] checklist, \`\`\`code\`\`\`)"></textarea>
           </div>
         </div>
       `;
-      const gutter = bodyEl.querySelector(".md-editor-gutter");
-      const activeBand = bodyEl.querySelector(".md-editor-active-line");
+      const gutter = bodyEl.querySelector(".md-raw-gutter");
+      const activeBand = bodyEl.querySelector(".md-raw-active-line");
       const mirror = bodyEl.querySelector(".md-line-mirror");
-      const ta = bodyEl.querySelector(".md-textarea");
+      const ta = bodyEl.querySelector(".md-raw-textarea");
       activeTextarea = ta;
       ta.value = rawText;
 
@@ -655,12 +841,11 @@
           y += h;
         }
 
-        // Grow textarea naturally so the entire right sidebar scrolls (no inner scroll)
         ta.style.height = "0px";
         ta.style.height = Math.max(280, y + padTop + 36, ta.scrollHeight) + "px";
       };
 
-      const syncEditorUi = (forceMeasure) => {
+      const syncRawUi = (forceMeasure) => {
         if (destroyed || ta !== activeTextarea) return;
         measureLines(forceMeasure);
         const selPos = ta.selectionDirection === "backward" ? ta.selectionStart : ta.selectionEnd;
@@ -668,29 +853,24 @@
         const { line } = getActiveLineBounds(ta.value, selPos);
         const lh = parseFloat(getComputedStyle(ta).lineHeight) || fontSize * 1.65;
 
-        const gHtml = lineHeights
+        gutter.innerHTML = lineHeights
           .map(
             (h, idx) =>
               `<div class="md-gnum ${idx + 1 === ln ? "active" : ""}" style="height:${h}px;line-height:${lh}px">${idx + 1}</div>`
           )
           .join("");
-        gutter.innerHTML = gHtml;
-
-        const bandTop = padTop + (lineTops[ln - 1] || 0);
-        const bandH = lineHeights[ln - 1] || lh;
-        activeBand.style.top = `${bandTop}px`;
-        activeBand.style.height = `${bandH}px`;
-
+        activeBand.style.top = `${padTop + (lineTops[ln - 1] || 0)}px`;
+        activeBand.style.height = `${lineHeights[ln - 1] || lh}px`;
         updateStats(ln, col, line);
       };
 
       ta.addEventListener("input", () => {
         rawText = ta.value;
-        syncEditorUi(false);
+        syncRawUi(false);
         if (opts.onChange) opts.onChange(rawText);
       });
       ["click", "keyup", "select", "focus"].forEach((ev) =>
-        ta.addEventListener(ev, () => syncEditorUi(false))
+        ta.addEventListener(ev, () => syncRawUi(false))
       );
 
       ta.addEventListener("keydown", (e) => {
@@ -716,10 +896,9 @@
           return;
         }
         if (e.key === "Enter" && !e.shiftKey && !mod) {
+          if (ta.selectionStart !== ta.selectionEnd) return;
           const val = ta.value;
           const { start, end, line } = getActiveLineBounds(val, ta.selectionStart);
-          // Only auto-continue when cursor is collapsed (not replacing a selection)
-          if (ta.selectionStart !== ta.selectionEnd) return;
           const cont = computeListContinuation(line);
           if (!cont) return;
           e.preventDefault();
@@ -735,31 +914,318 @@
       });
 
       if (typeof ResizeObserver === "function") {
-        resizeObserver = new ResizeObserver(() => syncEditorUi(true));
+        resizeObserver = new ResizeObserver(() => syncRawUi(true));
         resizeObserver.observe(mirror);
       }
 
-      syncEditorUi(true);
-      if (typeof focusPos === "number") {
+      syncRawUi(true);
+      if (selRange && typeof selRange === "object") {
         ta.focus();
-        const clamped = Math.max(0, Math.min(ta.value.length, focusPos));
+        ta.setSelectionRange(
+          Math.max(0, Math.min(ta.value.length, selRange.start)),
+          Math.max(0, Math.min(ta.value.length, selRange.end))
+        );
+        syncRawUi(false);
+      } else if (typeof selRange === "number") {
+        ta.focus();
+        const clamped = Math.max(0, Math.min(ta.value.length, selRange));
         ta.setSelectionRange(clamped, clamped);
-        syncEditorUi(false);
+        syncRawUi(false);
       }
     }
 
-    bodyEl.addEventListener("click", (e) => {
-      if (!previewMode) return;
-      const checkBtn = e.target.closest("[data-md-check]");
-      if (!checkBtn) return;
-      e.stopPropagation();
-      const next = toggleTaskAtBlock(rawText, Number(checkBtn.dataset.mdCheck));
-      if (next !== rawText) {
-        rawText = next;
-        renderPreviewPane();
-        if (opts.onChange) opts.onChange(rawText);
+    function renderLiveMode(focusSpec) {
+      disconnectObserver();
+      modeBtn.classList.remove("active");
+      modeBtn.setAttribute("aria-pressed", "false");
+      modeBtn.title = "Switch to full-text Raw Markdown editor";
+      ++renderToken;
+      isRendering = true;
+      blocks = parseBlocks(rawText);
+      if (focusSpec && typeof focusSpec.idx === "number") {
+        activeBlockIdx = Math.max(0, Math.min(blocks.length - 1, focusSpec.idx));
+      } else if (activeBlockIdx !== null && activeBlockIdx >= blocks.length) {
+        activeBlockIdx = blocks.length - 1;
+      }
+
+      const rowsHtml = blocks
+        .map((b, idx) => {
+          const isActive = idx === activeBlockIdx;
+          const gutterNums = Array.from({ length: b.lineCount }, (_v, li) =>
+            `<div class="md-gnum ${isActive ? "active" : ""}">${b.startLine + li}</div>`
+          ).join("");
+          return `<div class="md-row ${isActive ? "is-active" : ""}" data-block-idx="${idx}">
+            <div class="md-gutter" aria-hidden="true">${gutterNums}</div>
+            <div class="md-content">${
+              isActive
+                ? `<textarea class="md-block-input" rows="1" spellcheck="true" placeholder="${idx === 0 && blocks.length === 1 ? "Write Markdown notes… (# heading, **bold**, - [ ] todo, ```code```)" : ""}"></textarea>`
+                : renderBlockHtml(b, idx)
+            }</div>
+          </div>`;
+        })
+        .join("");
+
+      bodyEl.innerHTML = `<div class="md-live-wrap" tabindex="-1">${rowsHtml}<div class="md-tail-pad" data-md-tail="1" title="Click to add a new line"></div></div>`;
+      isRendering = false;
+
+      activeTextarea = null;
+      if (activeBlockIdx !== null) {
+        const activeRow = bodyEl.querySelector(`[data-block-idx="${activeBlockIdx}"]`);
+        const ta = activeRow ? activeRow.querySelector(".md-block-input") : null;
+        if (ta) {
+          activeTextarea = ta;
+          const curBlock = blocks[activeBlockIdx];
+          ta.value = curBlock.raw;
+          autoResize(ta);
+
+          const syncActiveStats = () => {
+            const { ln, col } = getLineCol(ta.value, ta.selectionStart);
+            const { line } = getActiveLineBounds(ta.value, ta.selectionStart);
+            updateStats(curBlock.startLine + ln - 1, col, line);
+          };
+
+          ta.addEventListener("input", () => {
+            curBlock.raw = ta.value;
+            autoResize(ta);
+            syncRawFromBlocks();
+            // Update gutter line numbers in-place for multi-line growth
+            const newRows = bodyEl.querySelectorAll(".md-row");
+            newRows.forEach((r, rIdx) => {
+              const b = blocks[rIdx];
+              if (!b) return;
+              const g = r.querySelector(".md-gutter");
+              if (!g) return;
+              if (rIdx === activeBlockIdx) {
+                g.classList.remove("is-positioned");
+                g.style.height = "";
+                if (g.childElementCount !== b.lineCount) {
+                  g.innerHTML = Array.from({ length: b.lineCount }, (_v, li) =>
+                    `<div class="md-gnum active">${b.startLine + li}</div>`
+                  ).join("");
+                } else {
+                  [...g.children].forEach((elNum, li) => {
+                    elNum.textContent = String(b.startLine + li);
+                  });
+                }
+              }
+            });
+            alignLiveGutters();
+            syncActiveStats();
+          });
+
+          ["click", "keyup", "select"].forEach((ev) => ta.addEventListener(ev, syncActiveStats));
+
+          ta.addEventListener("blur", (e) => {
+            if (destroyed || isRendering || ta !== activeTextarea) return;
+            if (e.relatedTarget && toolbar.contains(e.relatedTarget)) return;
+            const blurRenderToken = renderToken;
+            setTimeout(() => {
+              if (destroyed || mode !== "live" || renderToken !== blurRenderToken) return;
+              if (ta !== activeTextarea) return;
+              if (document.activeElement === ta || toolbar.contains(document.activeElement)) return;
+              // Preserve cross-row text selection if user dragged outside active textarea
+              const multiSel = getLiveSelectedBlockRange();
+              if (multiSel && multiSel.text.trim()) return;
+              activeBlockIdx = null;
+              renderLiveMode();
+            }, 90);
+          });
+
+          ta.addEventListener("keydown", (e) => {
+            const mod = e.metaKey || e.ctrlKey;
+            if (mod && e.key.toLowerCase() === "a") {
+              // Cmd/Ctrl+A selects the entire note seamlessly in raw full-text mode
+              if (blocks.length > 1) {
+                e.preventDefault();
+                switchToRawWithSelectAll();
+              }
+              return;
+            }
+            if (mod && e.key.toLowerCase() === "b") {
+              e.preventDefault();
+              wrapSelection(ta, "**", "**", "bold text");
+              return;
+            }
+            if (mod && e.key.toLowerCase() === "i") {
+              e.preventDefault();
+              wrapSelection(ta, "*", "*", "italic text");
+              return;
+            }
+            if (mod && e.key.toLowerCase() === "k") {
+              e.preventDefault();
+              wrapSelection(ta, "[", "](https://)", "link text");
+              return;
+            }
+            if (e.key === "Tab") {
+              e.preventDefault();
+              indentSelection(ta, e.shiftKey);
+              return;
+            }
+            if (e.key === "Enter" && !e.shiftKey && !mod) {
+              if (/^```/.test(ta.value) || ta.value.includes("\n|") || /^\|.*\|/.test(ta.value)) {
+                return;
+              }
+              const s = ta.selectionStart;
+              const endPos = ta.selectionEnd;
+              const lineText = ta.value;
+              const cont = computeListContinuation(lineText);
+              if (cont && cont.clear && s === lineText.length && s === endPos) {
+                e.preventDefault();
+                curBlock.raw = "";
+                syncRawFromBlocks();
+                renderLiveMode({ idx: activeBlockIdx, pos: 0 });
+                return;
+              }
+              e.preventDefault();
+              const before = lineText.slice(0, s);
+              const after = lineText.slice(endPos);
+              const nextLine = (cont && cont.prefix ? cont.prefix : "") + after;
+              const targetIdx = activeBlockIdx + 1;
+              const targetPos = cont && cont.prefix ? cont.prefix.length : 0;
+              blocks[activeBlockIdx].raw = before;
+              blocks.splice(targetIdx, 0, { kind: "line", raw: nextLine, startLine: 1, lineCount: 1 });
+              syncRawFromBlocks();
+              renderLiveMode({ idx: targetIdx, pos: targetPos, fromEnter: true });
+              return;
+            }
+            if (e.key === "Backspace" && ta.selectionStart === 0 && ta.selectionEnd === 0 && activeBlockIdx > 0) {
+              e.preventDefault();
+              const prevIdx = activeBlockIdx - 1;
+              const prevRaw = blocks[prevIdx].raw;
+              const joinPos = prevRaw.length;
+              blocks[prevIdx].raw = prevRaw + ta.value;
+              blocks.splice(activeBlockIdx, 1);
+              syncRawFromBlocks();
+              renderLiveMode({ idx: prevIdx, pos: joinPos });
+              return;
+            }
+            if (e.key === "ArrowUp" && activeBlockIdx > 0) {
+              const before = ta.value.slice(0, ta.selectionStart);
+              if (!before.includes("\n")) {
+                e.preventDefault();
+                const prevIdx = activeBlockIdx - 1;
+                renderLiveMode({ idx: prevIdx, pos: blocks[prevIdx].raw.length });
+              }
+            } else if (e.key === "ArrowDown" && activeBlockIdx < blocks.length - 1) {
+              const after = ta.value.slice(ta.selectionStart);
+              if (!after.includes("\n")) {
+                e.preventDefault();
+                renderLiveMode({ idx: activeBlockIdx + 1, pos: 0 });
+              }
+            }
+          });
+
+          ta.focus();
+          const pos =
+            focusSpec && typeof focusSpec.pos === "number"
+              ? Math.min(ta.value.length, focusSpec.pos)
+              : ta.value.length;
+          ta.setSelectionRange(pos, pos);
+          if (focusSpec && focusSpec.fromEnter) {
+            let activeSwallow = true;
+            const onStrayBreak = (ev) => {
+              if (activeSwallow && (ev.inputType === "insertLineBreak" || ev.inputType === "insertParagraph")) {
+                ev.preventDefault();
+                activeSwallow = false;
+              }
+            };
+            ta.addEventListener("beforeinput", onStrayBreak, { once: true });
+            ta.addEventListener(
+              "keypress",
+              (ev) => {
+                if (activeSwallow && ev.key === "Enter") {
+                  ev.preventDefault();
+                  activeSwallow = false;
+                }
+              },
+              { once: true }
+            );
+            setTimeout(() => {
+              activeSwallow = false;
+            }, 50);
+          }
+          syncActiveStats();
+        }
+      } else {
+        updateStats(1, 1, "");
+      }
+
+      const liveWrap = bodyEl.querySelector(".md-live-wrap");
+      if (liveWrap && typeof ResizeObserver === "function") {
+        resizeObserver = new ResizeObserver(() => alignLiveGutters());
+        resizeObserver.observe(liveWrap);
+      }
+      requestAnimationFrame(alignLiveGutters);
+    }
+
+    // Handle keyboard shortcuts when user drags a selection across rendered Live rows
+    bodyEl.addEventListener("keydown", (e) => {
+      if (mode !== "live") return;
+      if (e.target && e.target.tagName === "TEXTAREA") return;
+      const mod = e.metaKey || e.ctrlKey;
+      if (mod && e.key.toLowerCase() === "a") {
+        e.preventDefault();
+        switchToRawWithSelectAll();
+        return;
+      }
+      const multiSel = getLiveSelectedBlockRange();
+      if (!multiSel) return;
+      if (e.key === "Backspace" || e.key === "Delete") {
+        e.preventDefault();
+        deleteSelectedLiveBlocks(multiSel);
       }
     });
+
+    bodyEl.addEventListener("click", (e) => {
+      if (mode !== "live") return;
+      const checkBtn = e.target.closest("[data-md-check]");
+      if (checkBtn) {
+        e.stopPropagation();
+        const bi = Number(checkBtn.dataset.mdCheck);
+        if (blocks[bi]) {
+          blocks[bi].raw = blocks[bi].raw.replace(/^(\s*[-*]\s+\[)([ xX])(\])/, (_m, p1, ch, p3) =>
+            `${p1}${ch.toLowerCase() === "x" ? " " : "x"}${p3}`
+          );
+          syncRawFromBlocks();
+          renderLiveMode();
+        }
+        return;
+      }
+      if (e.target.closest("a.md-link")) return;
+      if (window.getSelection && window.getSelection().toString()) return;
+
+      if (e.target.closest("[data-md-tail]")) {
+        if (blocks.length > 0 && blocks[blocks.length - 1].raw === "") {
+          renderLiveMode({ idx: blocks.length - 1, pos: 0 });
+        } else {
+          blocks.push({ kind: "line", raw: "", startLine: 1, lineCount: 1 });
+          syncRawFromBlocks();
+          renderLiveMode({ idx: blocks.length - 1, pos: 0 });
+        }
+        return;
+      }
+
+      const row = e.target.closest("[data-block-idx]");
+      if (!row) return;
+      const bi = Number(row.dataset.blockIdx);
+      if (bi === activeBlockIdx) return;
+      renderLiveMode({ idx: bi, pos: blocks[bi] ? blocks[bi].raw.length : 0 });
+    });
+
+    function ensureActiveTextarea() {
+      if (activeTextarea) return activeTextarea;
+      if (mode === "live") {
+        const multiSel = getLiveSelectedBlockRange();
+        if (multiSel && multiSel.end > multiSel.start) {
+          const { startPos, endPos } = blockOffsetsInRaw(multiSel.start, multiSel.end);
+          setMode("raw", { start: startPos, end: endPos });
+          return activeTextarea;
+        }
+        if (blocks.length === 0) blocks.push({ kind: "line", raw: "", startLine: 1, lineCount: 1 });
+        renderLiveMode({ idx: blocks.length - 1, pos: blocks[blocks.length - 1].raw.length });
+      }
+      return activeTextarea;
+    }
 
     toolbar.addEventListener("mousedown", (e) => {
       if (e.target.closest("button")) e.preventDefault();
@@ -775,26 +1241,17 @@
         fontValEl.textContent = String(fontSize);
         bodyEl.style.setProperty("--md-font-size", `${fontSize}px`);
         if (opts.onFontSizeChange) opts.onFontSizeChange(fontSize);
-        if (!previewMode && activeTextarea) {
-          activeTextarea.dispatchEvent(new Event("keyup"));
-        }
+        if (mode === "raw" && activeTextarea) activeTextarea.dispatchEvent(new Event("keyup"));
+        else requestAnimationFrame(alignLiveGutters);
         return;
       }
 
-      if (cmd === "toggle-preview") {
-        previewMode = !previewMode;
-        if (previewMode) renderPreviewPane();
-        else renderEditorPane(rawText.length);
+      if (cmd === "toggle-raw") {
+        setMode(mode === "live" ? "raw" : "live", rawText.length);
         return;
       }
 
-      // If user clicks a formatting button while in inline preview, switch back to editor
-      if (previewMode) {
-        previewMode = false;
-        renderEditorPane(rawText.length);
-      }
-
-      const ta = activeTextarea;
+      const ta = ensureActiveTextarea();
       if (!ta) return;
 
       if (cmd === "h1") toggleHeadingPrefix(ta, 1);
@@ -840,27 +1297,26 @@
       }
     });
 
-    renderEditorPane();
+    if (mode === "raw") renderRawMode();
+    else renderLiveMode();
 
     return {
       focus() {
-        if (previewMode) {
-          previewMode = false;
-          renderEditorPane(rawText.length);
-        } else if (activeTextarea) {
+        if (mode === "raw" && activeTextarea) {
           activeTextarea.focus();
-          const len = activeTextarea.value.length;
-          activeTextarea.setSelectionRange(len, len);
-          activeTextarea.dispatchEvent(new Event("keyup"));
+        } else {
+          const targetIdx = blocks.length > 0 ? blocks.length - 1 : 0;
+          renderLiveMode({ idx: targetIdx, pos: blocks[targetIdx].raw.length });
         }
       },
       setValue(v) {
         rawText = String(v || "");
-        if (previewMode) renderPreviewPane();
-        else renderEditorPane(rawText.length);
+        activeBlockIdx = null;
+        if (mode === "raw") renderRawMode();
+        else renderLiveMode();
       },
       getValue() {
-        return activeTextarea ? activeTextarea.value : rawText;
+        return rawText;
       },
       setSaveStatus,
       destroy() {

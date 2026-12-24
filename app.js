@@ -2144,8 +2144,13 @@
       activeNotesEditor = window.NotesEditor.mount(mountEl, {
         value: initialNote,
         fontSize: state.noteFontSize,
+        mode: state.noteMode,
         onFontSizeChange: (sz) => {
           state.noteFontSize = sz;
+          saveUserState();
+        },
+        onModeChange: (m) => {
+          state.noteMode = m;
           saveUserState();
         },
         onChange: (text) => {
