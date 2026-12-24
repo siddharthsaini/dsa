@@ -235,9 +235,10 @@
       const lang = lines[0].replace(/^```/, "").trim();
       const closing = lines.length > 1 && /^```\s*$/.test(lines[lines.length - 1]);
       const body = lines.slice(1, closing ? -1 : undefined).join("\n");
+      const codeHtml = highlightCode(body, lang) + (body === "" || body.endsWith("\n") ? "\u200b" : "");
       return `<pre class="md-codeblock">${
         lang ? `<span class="md-code-lang">${esc(lang)}</span>` : ""
-      }<code>${highlightCode(body, lang)}</code></pre>`;
+      }<code>${codeHtml}</code></pre>`;
     }
 
     if (block.kind === "table") {
@@ -795,6 +796,10 @@
           return;
         }
 
+        // Ensure gutter never inflates row height; row height comes strictly from .md-content
+        gutter.classList.add("is-positioned");
+        gutter.style.height = "";
+
         const rowRect = row.getBoundingClientRect();
         if (rowRect.height === 0) return;
 
@@ -806,11 +811,12 @@
             const preRect = pre.getBoundingClientRect();
             const cs = getComputedStyle(pre);
             const padTop = parseFloat(cs.paddingTop) || 0;
+            const padBot = parseFloat(cs.paddingBottom) || 0;
             const bTop = parseFloat(cs.borderTopWidth) || 0;
+            const bBot = parseFloat(cs.borderBottomWidth) || 0;
             const lh = parseFloat(cs.lineHeight) || fontSize * 0.86 * 1.55;
             const rawLines = b.raw.split("\n");
             const hasClosing = rawLines.length > 1 && /^```\s*$/.test(rawLines[rawLines.length - 1]);
-            const bodyCount = Math.max(1, rawLines.length - (hasClosing ? 2 : 1));
             const topInRow = preRect.top - rowRect.top;
             const items = [];
             for (let li = 0; li < rawLines.length; li++) {
@@ -818,11 +824,11 @@
               let y;
               let h = lh;
               if (li === 0) {
-                y = topInRow + bTop + Math.max(0, (padTop - lh) / 2);
                 h = Math.max(12, Math.min(lh, padTop || lh));
+                y = topInRow + bTop + Math.max(0, (padTop - h) / 2);
               } else if (hasClosing && li === rawLines.length - 1) {
-                y = preRect.bottom - rowRect.top - padTop;
-                h = Math.max(12, padTop || lh);
+                h = Math.max(12, Math.min(lh, padBot || lh));
+                y = preRect.bottom - rowRect.top - bBot - h;
               } else {
                 const bodyIdx = li - 1;
                 y = topInRow + bTop + padTop + bodyIdx * lh;
@@ -832,8 +838,6 @@
                 `<div class="md-gnum md-gnum-abs ${isFence ? "is-dim" : ""}" style="top:${y.toFixed(1)}px;height:${h.toFixed(1)}px;line-height:${h.toFixed(1)}px">${num}</div>`
               );
             }
-            gutter.classList.add("is-positioned");
-            gutter.style.height = `${Math.ceil(rowRect.height)}px`;
             gutter.innerHTML = items.join("");
             return;
           }
@@ -861,8 +865,6 @@
                 `<div class="md-gnum md-gnum-abs" style="top:${y.toFixed(1)}px;height:${r.height.toFixed(1)}px;line-height:${r.height.toFixed(1)}px">${num}</div>`
               );
             });
-            gutter.classList.add("is-positioned");
-            gutter.style.height = `${Math.ceil(rowRect.height)}px`;
             gutter.innerHTML = items.join("");
             return;
           }
@@ -875,8 +877,6 @@
             const hrRect = hr.getBoundingClientRect();
             const mid = hrRect.top + hrRect.height / 2 - rowRect.top;
             const lh = fontSize * 1.65;
-            gutter.classList.add("is-positioned");
-            gutter.style.height = `${Math.ceil(rowRect.height)}px`;
             gutter.innerHTML = `<div class="md-gnum md-gnum-abs" style="top:${(mid - lh / 2).toFixed(1)}px;height:${lh.toFixed(1)}px;line-height:${lh.toFixed(1)}px">${b.startLine}</div>`;
             return;
           }
@@ -893,8 +893,6 @@
         const tLh = parseFloat(tCs.lineHeight) || tRect.height || fontSize * 1.65;
         const firstLineMid = tRect.top - rowRect.top + padT + Math.min(tLh, tRect.height - padT) / 2;
         const gLh = 18;
-        gutter.classList.add("is-positioned");
-        gutter.style.height = `${Math.ceil(rowRect.height)}px`;
         gutter.innerHTML = `<div class="md-gnum md-gnum-abs" style="top:${(firstLineMid - gLh / 2).toFixed(1)}px;height:${gLh}px;line-height:${gLh}px">${b.startLine}</div>`;
       });
     }
@@ -1065,11 +1063,13 @@
       const rowsHtml = blocks
         .map((b, idx) => {
           const isActive = idx === activeBlockIdx;
-          const gutterNums = Array.from({ length: b.lineCount }, (_v, li) =>
-            `<div class="md-gnum ${isActive ? "active" : ""}">${b.startLine + li}</div>`
-          ).join("");
+          const gutterNums = isActive
+            ? Array.from({ length: b.lineCount }, (_v, li) =>
+                `<div class="md-gnum active">${b.startLine + li}</div>`
+              ).join("")
+            : "";
           return `<div class="md-row ${isActive ? "is-active" : ""}" data-block-idx="${idx}">
-            <div class="md-gutter" aria-hidden="true">${gutterNums}</div>
+            <div class="md-gutter ${isActive ? "" : "is-positioned"}" aria-hidden="true">${gutterNums}</div>
             <div class="md-content">${
               isActive
                 ? `<textarea class="md-block-input" rows="1" spellcheck="true" placeholder="${idx === 0 && blocks.length === 1 ? "Write Markdown notes… (# heading, **bold**, - [ ] todo, ```code```)" : ""}"></textarea>`
@@ -1081,6 +1081,7 @@
 
       bodyEl.innerHTML = `<div class="md-live-wrap" tabindex="-1">${rowsHtml}<div class="md-tail-pad" data-md-tail="1" title="Click to add a new line"></div></div>`;
       isRendering = false;
+      alignLiveGutters();
 
       activeTextarea = null;
       if (activeBlockIdx !== null) {
