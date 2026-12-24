@@ -113,6 +113,112 @@
       .join("")}</tbody></table></div>`;
   }
 
+  // ── Syntax highlighting (cpp / java / python / js / ts) ──────
+  const wordSet = (s) => new Set(s.split(" "));
+  const C_KW = "alignas alignof asm auto break case catch class const constexpr continue decltype default delete do else enum explicit export extern for friend goto if inline mutable namespace new noexcept operator private protected public register return sizeof static static_assert struct switch template this throw try typedef typename union using virtual volatile while override final";
+  const LANGS = {
+    cpp: {
+      kw: wordSet(C_KW),
+      ty: wordSet("int long short char bool float double void unsigned signed size_t string vector map unordered_map set unordered_set multiset multimap queue deque stack priority_queue pair tuple array bitset list wchar_t int8_t int16_t int32_t int64_t uint8_t uint16_t uint32_t uint64_t ll ull ListNode TreeNode Node"),
+      lit: wordSet("true false nullptr NULL"),
+      cm: "c",
+      pp: true,
+    },
+    java: {
+      kw: wordSet("abstract assert break case catch class const continue default do else enum extends final finally for goto if implements import instanceof interface native new package private protected public return static strictfp super switch synchronized this throw throws transient try volatile while var record"),
+      ty: wordSet("int long short byte char boolean float double void String Integer Long Double Boolean Character List ArrayList LinkedList Map HashMap TreeMap Set HashSet TreeSet Queue Deque ArrayDeque PriorityQueue Stack Arrays Collections Math Object StringBuilder Optional ListNode TreeNode Node"),
+      lit: wordSet("true false null"),
+      cm: "c",
+      ann: true,
+    },
+    python: {
+      kw: wordSet("and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield match case"),
+      ty: wordSet("int str float bool list dict set tuple bytes object List Dict Set Tuple Optional Union Any Deque ListNode TreeNode"),
+      lit: wordSet("True False None self cls"),
+      cm: "py",
+      ann: true,
+    },
+    js: {
+      kw: wordSet("async await break case catch class const continue debugger default delete do else export extends finally for from function if import in instanceof let new of return static super switch this throw try typeof var void while with yield get set"),
+      ty: wordSet("Array Object String Number Boolean Map Set WeakMap WeakSet Promise Symbol BigInt Math JSON Date RegExp Error console ListNode TreeNode"),
+      lit: wordSet("true false null undefined NaN Infinity"),
+      cm: "c",
+      tpl: true,
+    },
+  };
+  LANGS.ts = {
+    kw: new Set([...LANGS.js.kw, ...wordSet("abstract as declare enum implements interface keyof namespace private protected public readonly type is infer satisfies override")]),
+    ty: new Set([...LANGS.js.ty, ...wordSet("number string boolean any unknown never void object bigint symbol Record Partial Readonly Required Pick Omit")]),
+    lit: LANGS.js.lit,
+    cm: "c",
+    tpl: true,
+  };
+  const LANG_ALIASES = {
+    cpp: "cpp", "c++": "cpp", cc: "cpp", cxx: "cpp", c: "cpp", h: "cpp", hpp: "cpp",
+    java: "java",
+    python: "python", py: "python", python3: "python",
+    js: "js", javascript: "js", jsx: "js", node: "js",
+    ts: "ts", typescript: "ts", tsx: "ts",
+  };
+
+  function detectLang(code) {
+    if (/^\s*(def |import \w+$|from \w+ import|class \w+(\(.*\))?:)/m.test(code) || /:\s*$/m.test(code) && !/[;{]\s*$/m.test(code)) return "python";
+    if (/#include|std::|vector<|->\s*\w|\bnullptr\b|public:\s*$/m.test(code)) return "cpp";
+    if (/\bpublic\s+(static\s+)?\w+[\w<>\[\]]*\s+\w+\s*\(|System\.out|\bString\[\]/.test(code)) return "java";
+    if (/:\s*(number|string|boolean)\b|\binterface\s+\w+|<\w+>\(/.test(code)) return "ts";
+    if (/\b(const|let|var|function)\b|=>/.test(code)) return "js";
+    return "";
+  }
+
+  function highlightCode(code, langRaw) {
+    let key = LANG_ALIASES[String(langRaw || "").toLowerCase()];
+    if (!key) key = detectLang(code);
+    const cfg = key ? LANGS[key] : null;
+    if (!cfg) return esc(code);
+
+    const parts = [];
+    if (cfg.cm === "py") {
+      parts.push('("""[\\s\\S]*?(?:"""|$)|\'\'\'[\\s\\S]*?(?:\'\'\'|$))'); // 1 triple string
+      parts.push("(#[^\\n]*)"); // 2 comment
+    } else {
+      parts.push("(/\\*[\\s\\S]*?(?:\\*/|$)|//[^\\n]*)"); // 1 comment
+      parts.push("(\\b\\B)"); // 2 unused
+    }
+    parts.push(cfg.tpl ? "(`(?:\\\\[\\s\\S]|[^`\\\\])*`?|\"(?:\\\\.|[^\"\\\\\\n])*\"?|'(?:\\\\.|[^'\\\\\\n])*'?)" : "(\"(?:\\\\.|[^\"\\\\\\n])*\"?|'(?:\\\\.|[^'\\\\\\n])*'?)"); // 3 string
+    parts.push(cfg.pp ? "(^[ \\t]*#[ \\t]*\\w+)" : cfg.ann ? "(@\\w+)" : "(\\b\\B)"); // 4 preproc/annotation
+    parts.push("(0[xX][0-9a-fA-F_]+|0[bB][01_]+|\\d[\\d_]*\\.?\\d*(?:[eE][+-]?\\d+)?[fFlLuUn]*)"); // 5 number
+    parts.push("([A-Za-z_$][\\w$]*)"); // 6 ident
+    const re = new RegExp(parts.join("|"), "gm");
+
+    let out = "";
+    let last = 0;
+    let m;
+    while ((m = re.exec(code))) {
+      if (m[0] === "") { re.lastIndex++; continue; }
+      out += esc(code.slice(last, m.index));
+      last = m.index + m[0].length;
+      const txt = esc(m[0]);
+      if (cfg.cm === "py" ? m[1] : m[1]) out += m[1] && cfg.cm === "py" ? `<span class="tok-str">${txt}</span>` : `<span class="tok-cm">${txt}</span>`;
+      else if (m[2]) out += `<span class="tok-cm">${txt}</span>`;
+      else if (m[3]) out += `<span class="tok-str">${txt}</span>`;
+      else if (m[4]) out += `<span class="tok-pp">${txt}</span>`;
+      else if (m[5]) out += `<span class="tok-num">${txt}</span>`;
+      else if (m[6]) {
+        const w = m[6];
+        const next = code.slice(last).match(/^\s*\(/);
+        let cls = "";
+        if (cfg.kw.has(w)) cls = "tok-kw";
+        else if (cfg.lit.has(w)) cls = "tok-lit";
+        else if (cfg.ty.has(w)) cls = "tok-ty";
+        else if (next) cls = "tok-fn";
+        else if (/^[A-Z][A-Za-z0-9_]*$/.test(w) && w.length > 1 && /[a-z]/.test(w)) cls = "tok-ty";
+        out += cls ? `<span class="${cls}">${txt}</span>` : txt;
+      } else out += txt;
+    }
+    out += esc(code.slice(last));
+    return out;
+  }
+
   function renderBlockHtml(block, blockIdx) {
     const raw = block.raw;
 
@@ -123,7 +229,7 @@
       const body = lines.slice(1, closing ? -1 : undefined).join("\n");
       return `<pre class="md-codeblock">${
         lang ? `<span class="md-code-lang">${esc(lang)}</span>` : ""
-      }<code>${esc(body)}</code></pre>`;
+      }<code>${highlightCode(body, lang)}</code></pre>`;
     }
 
     if (block.kind === "table") {
