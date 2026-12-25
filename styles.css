@@ -427,6 +427,13 @@ button { cursor: pointer; background: none; border: none; padding: 0; }
   border-color: rgba(99, 102, 241, 0.45);
   color: var(--accent);
 }
+.sheet-chip { display: inline-flex; align-items: center; gap: 5px; }
+.sheet-chip .cnt {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  opacity: 0.72;
+}
+.sheet-chip.active .cnt { opacity: 0.9; }
 .chip .chip-cnt {
   margin-left: 3px;
   font-family: var(--font-mono);

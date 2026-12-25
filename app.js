@@ -276,12 +276,23 @@
     });
   });
 
+  const SHEETS = Array.isArray(window.SDE_SHEETS)
+    ? window.SDE_SHEETS.map((s) => ({
+        id: s.id,
+        name: s.name,
+        desc: s.desc || "",
+        slugs: new Set(Array.isArray(s.slugs) ? s.slugs : []),
+      }))
+    : [];
+  const SHEET_BY_ID = new Map(SHEETS.map((s) => [s.id, s]));
+
   // ── Filter & UI State ─────────────────────────────────────────
   const state = {
     access: "all", // all | paid | free
     status: "all", // all | todo | attempted | solved | bookmarked
     diffs: new Set(),
     cats: new Set(),
+    sheets: new Set(),
     win: "all", // all | 30d | 3m | 6m | gt6m
     search: "",
     compInclude: new Set(),
@@ -337,6 +348,7 @@
       statusFilter: state.status,
       diffs: [...state.diffs],
       catNames: [...state.cats].map((ci) => CATEGORIES[ci]).filter(Boolean),
+      sheetIds: [...state.sheets].filter((id) => SHEET_BY_ID.has(id)),
       win: state.win,
       search: state.search,
       compNames: [...state.compInclude].map((ci) => COMPANY_NAMES[ci]).filter(Boolean),
@@ -391,6 +403,9 @@
     }
     if (Array.isArray(prefs.catNames)) {
       state.cats = new Set(prefs.catNames.map((n) => CAT_TO_IDX.get(n)).filter((x) => x !== undefined));
+    }
+    if (Array.isArray(prefs.sheetIds)) {
+      state.sheets = new Set(prefs.sheetIds.filter((id) => SHEET_BY_ID.has(id)));
     }
     if (WIN_INDEX[prefs.win] !== undefined) state.win = prefs.win;
     if (typeof prefs.search === "string") state.search = prefs.search;
@@ -539,6 +554,7 @@
     diffFilter: $("diffFilter"),
     windowFilter: $("windowFilter"),
     categoryFilter: $("categoryFilter"),
+    sheetFilter: $("sheetFilter"),
     companyModeSwitch: $("companyModeSwitch"),
     companyModeHint: $("companyModeHint"),
     companySelCount: $("companySelCount"),
@@ -693,6 +709,7 @@
       state.status !== "all" ||
       state.diffs.size > 0 ||
       state.cats.size > 0 ||
+      state.sheets.size > 0 ||
       state.win !== "all" ||
       state.search.trim() !== "" ||
       state.compInclude.size > 0 ||
@@ -714,6 +731,7 @@
   // ── Filtering & Sorting Core ──────────────────────────────────
   function matchesBaseFilters(p, opts) {
     const skipDiff = opts && opts.skipDiff;
+    const skipSheet = opts && opts.skipSheet;
     const skipComp = opts && opts.skipComp;
     const skipPat = opts && opts.skipPat;
     const skipTopic = opts && opts.skipTopic;
@@ -731,6 +749,17 @@
 
     if (!skipDiff && state.diffs.size > 0 && !state.diffs.has(p.diff)) return false;
     if (state.cats.size > 0 && !state.cats.has(p.catIdx)) return false;
+    if (!skipSheet && state.sheets.size > 0) {
+      let inSheet = false;
+      for (const sid of state.sheets) {
+        const sh = SHEET_BY_ID.get(sid);
+        if (sh && sh.slugs.has(p.slug)) {
+          inSheet = true;
+          break;
+        }
+      }
+      if (!inSheet) return false;
+    }
 
     const wi = WIN_INDEX[state.win];
     if (state.win !== "all" && p.peak[wi] <= 0) return false;
@@ -835,6 +864,7 @@
 
     const list = [];
     const diffCounts = [0, 0, 0];
+    const sheetCounts = new Map(SHEETS.map((s) => [s.id, 0]));
     cachedCompCounts.fill(0);
     cachedPatCounts.fill(0);
     cachedTopicCounts.fill(0);
@@ -847,6 +877,12 @@
       }
       if (matchesBaseFilters(p, { skipDiff: true })) {
         diffCounts[p.diff]++;
+      }
+      if (SHEETS.length > 0 && matchesBaseFilters(p, { skipSheet: true })) {
+        for (let j = 0; j < SHEETS.length; j++) {
+          const sh = SHEETS[j];
+          if (sh.slugs.has(p.slug)) sheetCounts.set(sh.id, sheetCounts.get(sh.id) + 1);
+        }
       }
       if (matchesBaseFilters(p, { skipComp: true })) {
         for (let j = 0; j < p.companies.length; j++) {
@@ -900,6 +936,7 @@
     renderHeaderProgress();
     renderDiffFacetCounts(diffCounts);
     renderCategoryChips();
+    renderSheetChips(sheetCounts);
     renderCompanyFacet();
     renderPatternFacet();
     renderTopicFacet();
@@ -955,6 +992,19 @@
       return `<button class="chip ${active}" data-cat="${ci}">${esc(name)}</button>`;
     }).join("");
     el.categoryFilter.innerHTML = html;
+  }
+
+  function renderSheetChips(sheetCounts) {
+    if (!el.sheetFilter) return;
+    if (SHEETS.length === 0) {
+      el.sheetFilter.innerHTML = `<span class="facet-empty">No sheets loaded</span>`;
+      return;
+    }
+    el.sheetFilter.innerHTML = SHEETS.map((sh) => {
+      const active = state.sheets.has(sh.id) ? "active" : "";
+      const cnt = sheetCounts ? sheetCounts.get(sh.id) || 0 : sh.slugs.size;
+      return `<button type="button" class="chip sheet-chip ${active}" data-sheet="${esc(sh.id)}" title="${esc(sh.desc)}">${esc(sh.name)} <span class="cnt">${cnt}</span></button>`;
+    }).join("");
   }
 
   function renderCompanyFacet() {
@@ -1138,6 +1188,10 @@
 
     state.diffs.forEach((d) => add(DIFF_LABELS[d], `diff:${d}`));
     state.cats.forEach((ci) => add(`Category: ${CATEGORIES[ci]}`, `cat:${ci}`));
+    state.sheets.forEach((sid) => {
+      const sh = SHEET_BY_ID.get(sid);
+      if (sh) add(`Sheet: ${sh.name}`, `sheet:${sid}`);
+    });
     state.compInclude.forEach((ci) => add(COMPANY_NAMES[ci], `comp:${ci}`));
     if (state.compInclude.size >= 2 && state.compMode === "all") {
       add("Companies: ∩ Common", "cmode");
@@ -2440,6 +2494,7 @@
     if (state.status !== "all") params.set("status", state.status);
     if (state.diffs.size) params.set("diff", [...state.diffs].join(","));
     if (state.cats.size) params.set("cat", [...state.cats].map((ci) => CATEGORIES[ci]).join(","));
+    if (state.sheets.size) params.set("sheet", [...state.sheets].join(","));
     if (state.compInclude.size) params.set("co", [...state.compInclude].map((ci) => COMPANY_NAMES[ci]).join(","));
     if (state.compMode !== "any") params.set("cmode", state.compMode);
     if (state.patInclude.size) params.set("pat", [...state.patInclude].map((pi) => PATTERN_NAMES[pi]).join(","));
@@ -2494,6 +2549,9 @@
       state.diffs = new Set(p.get("diff").split(",").map(Number).filter((x) => x >= 0 && x <= 2));
     }
     if (p.get("cat")) state.cats = resolveNameOrIdxList(p.get("cat"), CAT_TO_IDX, CATEGORIES.length);
+    if (p.get("sheet")) {
+      state.sheets = new Set(p.get("sheet").split(",").filter((id) => SHEET_BY_ID.has(id)));
+    }
     if (p.get("co")) state.compInclude = resolveNameOrIdxList(p.get("co"), COMP_TO_IDX, COMPANIES.length);
     if (["any", "all", "xor"].includes(p.get("cmode"))) state.compMode = p.get("cmode");
     if (p.get("pat")) state.patInclude = resolveNameOrIdxList(p.get("pat"), PAT_TO_IDX, PATTERN_NAMES.length);
@@ -2559,6 +2617,7 @@
     state.status = "all";
     state.diffs.clear();
     state.cats.clear();
+    state.sheets.clear();
     state.win = "all";
     state.search = "";
     state.compInclude.clear();
@@ -2718,6 +2777,18 @@
       recompute(true);
     });
 
+    // SDE Sheets
+    if (el.sheetFilter) {
+      el.sheetFilter.addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-sheet]");
+        if (!btn) return;
+        const sid = btn.dataset.sheet;
+        if (state.sheets.has(sid)) state.sheets.delete(sid);
+        else state.sheets.add(sid);
+        recompute(true);
+      });
+    }
+
     // Companies facet
     el.companyModeSwitch.addEventListener("click", (e) => {
       const btn = e.target.closest("[data-mode]");
@@ -2861,6 +2932,7 @@
       else if (key === "rating") { state.ratingMin = null; state.ratingMax = null; state.ratedOnly = false; }
       else if (key.startsWith("diff:")) state.diffs.delete(Number(key.slice(5)));
       else if (key.startsWith("cat:")) state.cats.delete(Number(key.slice(4)));
+      else if (key.startsWith("sheet:")) state.sheets.delete(key.slice(6));
       else if (key.startsWith("comp:")) state.compInclude.delete(Number(key.slice(5)));
       else if (key === "cmode") state.compMode = "any";
       else if (key.startsWith("pat:")) state.patInclude.delete(Number(key.slice(4)));

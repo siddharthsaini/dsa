@@ -106,7 +106,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p _site/assets
-          cp index.html styles.css app.js data.js notes-editor.js manifest.webmanifest .nojekyll _site/
+          cp index.html styles.css app.js data.js sheets.js notes-editor.js manifest.webmanifest .nojekyll _site/
           cp assets/logo.png _site/assets/
 
       - name: Configure Pages
